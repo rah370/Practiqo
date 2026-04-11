@@ -1,0 +1,14 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: practiqo
+      POSTGRES_PASSWORD: practiqo
+      POSTGRES_DB: practiqo
+    ports:
+      - "5432:5432"
+    volumes:
+      - practiqo_pg:/var/lib/postgresql/data
+
+volumes:
+  practiqo_pg:
