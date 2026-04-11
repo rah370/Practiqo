@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import json
-import uuid
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -17,6 +15,7 @@ from app.models.session import Session as PractiqoSession
 from app.models.session_step import SessionStep
 
 from .geometry import angle_degrees_at_b, landmark_by_type, point_xy, pose_stats
+from .scoring import finalize_session_scores
 
 
 def _default_state() -> dict[str, Any]:
@@ -138,7 +137,7 @@ def process_landmark_frame(
 ) -> dict[str, Any]:
     """Advance session step state from one landmark batch. Returns a small debug dict."""
     if session.status != "in_progress":
-        return {"skipped": "session_not_active"}
+        return {"skipped": "session_not_active", "hints": []}
 
     pose = pose_landmarks if isinstance(pose_landmarks, list) else []
 
@@ -147,7 +146,7 @@ def process_landmark_frame(
         db.refresh(session, ["procedure"])
         proc = session.procedure
     if proc is None:
-        return {"error": "no_procedure"}
+        return {"error": "no_procedure", "hints": []}
 
     q = (
         select(SessionStep)
@@ -158,7 +157,7 @@ def process_landmark_frame(
     )
     ordered = db.scalars(q).all()
     if not ordered:
-        return {"error": "no_session_steps"}
+        return {"error": "no_session_steps", "hints": []}
 
     current: Optional[SessionStep] = None
     for ss in ordered:
@@ -166,8 +165,22 @@ def process_landmark_frame(
             current = ss
             break
 
+    hints: list[dict[str, Any]] = []
+
     if current is None:
-        return {"done": True}
+        db.refresh(session)
+        return {
+            "done": True,
+            "hints": [],
+            "session_status": session.status,
+            "overall_score": float(session.overall_score) if session.overall_score is not None else None,
+            "competency_level": session.competency_level,
+        }
+
+    pstep = current.step
+    if pstep is None:
+        db.refresh(current, ["step"])
+        pstep = current.step
 
     if current.status == "pending":
         current.status = "in_progress"
@@ -182,11 +195,14 @@ def process_landmark_frame(
                 severity="info",
             )
         )
+        hints.append(
+            {
+                "kind": "step_started",
+                "message": (pstep.instruction_text if pstep else "") or "",
+                "voice": (pstep.voice_prompt or pstep.step_name) if pstep else "",
+            }
+        )
 
-    pstep = current.step
-    if pstep is None:
-        db.refresh(current, ["step"])
-        pstep = current.step
     rules = sorted(pstep.rules, key=lambda r: str(r.id)) if pstep else []
 
     state = _load_state(session.rule_engine_state)
@@ -208,7 +224,15 @@ def process_landmark_frame(
                         severity=rule.severity or "warning",
                     )
                 )
-            current.error_count = int(current.error_count or 0) + 1
+                current.error_count = int(current.error_count or 0) + 1
+                hints.append(
+                    {
+                        "kind": "correction",
+                        "message": msg,
+                        "voice": msg,
+                        "severity": rule.severity or "warning",
+                    }
+                )
 
     session.rule_engine_state = state
 
@@ -227,6 +251,13 @@ def process_landmark_frame(
                 severity="info",
             )
         )
+        hints.append(
+            {
+                "kind": "step_completed",
+                "message": f"Step done: {pstep.step_name}" if pstep else "Step done",
+                "voice": "Proceed to the next step",
+            }
+        )
         for ss in ordered:
             if ss.status == "pending":
                 break
@@ -234,11 +265,22 @@ def process_landmark_frame(
             session.status = "completed"
             session.ended_at = datetime.now(timezone.utc)
 
+    db.flush()
+    if session.status == "completed" and session.overall_score is None:
+        score, label = finalize_session_scores(db, session.id)
+        session.overall_score = score
+        session.competency_level = label
+
     db.commit()
     return {
         "current_step_id": str(current.step_id),
+        "current_step_name": pstep.step_name if pstep else None,
+        "instruction_text": pstep.instruction_text if pstep else None,
         "all_rules_ok": all_ok,
         "session_status": session.status,
+        "overall_score": float(session.overall_score) if session.overall_score is not None else None,
+        "competency_level": session.competency_level,
+        "hints": hints,
     }
 
 

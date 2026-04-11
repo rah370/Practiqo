@@ -11,6 +11,8 @@ from app.deps import InstructorUser
 from app.models.instructor_note import InstructorNote
 from app.models.session import Session as PractiqoSession
 from app.models.user import User
+from app.services.access import can_instructor_access_session, can_instructor_access_student
+from app.services.session_report import build_session_report_dict
 
 router = APIRouter()
 
@@ -18,9 +20,14 @@ router = APIRouter()
 @router.get("/students")
 def list_students(
     db: Annotated[Session, Depends(get_db)],
-    _user: InstructorUser,
+    user: InstructorUser,
 ):
-    rows = db.scalars(select(User).where(User.role == "student").order_by(User.name)).all()
+    q = select(User).where(User.role == "student").order_by(User.name)
+    if user.role == "instructor":
+        if user.institution_id is None:
+            return {"items": []}
+        q = q.where(User.institution_id == user.institution_id)
+    rows = db.scalars(q).all()
     return {
         "items": [
             {
@@ -38,12 +45,14 @@ def list_students(
 def student_attempts(
     student_id: str,
     db: Annotated[Session, Depends(get_db)],
-    _user: InstructorUser,
+    user: InstructorUser,
 ):
     try:
         sid = uuid.UUID(student_id)
     except ValueError as e:
         raise HTTPException(status_code=400, detail="Invalid student id") from e
+    if not can_instructor_access_student(db, user, sid):
+        raise HTTPException(status_code=403, detail="Cannot access this student")
     q = (
         select(PractiqoSession)
         .where(PractiqoSession.user_id == sid)
@@ -59,10 +68,50 @@ def student_attempts(
                 "started_at": s.started_at.isoformat() if s.started_at else None,
                 "ended_at": s.ended_at.isoformat() if s.ended_at else None,
                 "overall_score": float(s.overall_score) if s.overall_score is not None else None,
+                "competency_level": s.competency_level,
             }
             for s in rows
         ]
     }
+
+
+@router.get("/sessions/{session_id}")
+def instructor_session_detail(
+    session_id: uuid.UUID,
+    db: Annotated[Session, Depends(get_db)],
+    user: InstructorUser,
+):
+    sess = db.get(PractiqoSession, session_id)
+    if sess is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+    if not can_instructor_access_session(db, user, sess):
+        raise HTTPException(status_code=403, detail="Cannot access this session")
+    owner = db.get(User, sess.user_id)
+    report = build_session_report_dict(db, session_id)
+    if report is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+    notes = db.scalars(
+        select(InstructorNote).where(InstructorNote.session_id == session_id).order_by(InstructorNote.created_at)
+    ).all()
+    report["student"] = (
+        {
+            "id": str(owner.id),
+            "name": owner.name,
+            "email": owner.email,
+        }
+        if owner
+        else None
+    )
+    report["instructor_notes"] = [
+        {
+            "id": str(n.id),
+            "instructor_id": str(n.instructor_id),
+            "note": n.note,
+            "created_at": n.created_at.isoformat() if n.created_at else None,
+        }
+        for n in notes
+    ]
+    return report
 
 
 class NoteCreate(BaseModel):
@@ -83,6 +132,8 @@ def add_note(
     sess = db.get(PractiqoSession, sid)
     if sess is None:
         raise HTTPException(status_code=404, detail="Session not found")
+    if not can_instructor_access_session(db, user, sess):
+        raise HTTPException(status_code=403, detail="Cannot access this session")
     n = InstructorNote(session_id=sid, instructor_id=user.id, note=body.note)
     db.add(n)
     db.commit()

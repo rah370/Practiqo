@@ -13,6 +13,9 @@ from app.models.feedback_event import FeedbackEvent
 from app.models.procedure import Procedure
 from app.models.session import Session as PractiqoSession
 from app.models.session_step import SessionStep
+from app.services.rule_engine import process_landmark_frame
+from app.services.scoring import finalize_session_scores
+from app.services.session_report import build_session_report_dict
 
 router = APIRouter()
 
@@ -57,6 +60,73 @@ def start_session(
     }
 
 
+@router.get("/{session_id}")
+def get_session(
+    session_id: uuid.UUID,
+    db: Annotated[Session, Depends(get_db)],
+    user: StudentUser,
+):
+    sess = db.get(PractiqoSession, session_id)
+    if sess is None or sess.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Session not found")
+    return {
+        "id": str(sess.id),
+        "procedure_id": str(sess.procedure_id),
+        "status": sess.status,
+        "started_at": sess.started_at.isoformat() if sess.started_at else None,
+        "ended_at": sess.ended_at.isoformat() if sess.ended_at else None,
+        "overall_score": float(sess.overall_score) if sess.overall_score is not None else None,
+        "competency_level": sess.competency_level,
+    }
+
+
+@router.delete("/{session_id}")
+def delete_session(
+    session_id: uuid.UUID,
+    db: Annotated[Session, Depends(get_db)],
+    user: StudentUser,
+):
+    sess = db.get(PractiqoSession, session_id)
+    if sess is None or sess.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Session not found")
+    db.delete(sess)
+    db.commit()
+    return {"ok": True, "id": str(session_id)}
+
+
+class ClientFeedbackBody(BaseModel):
+    event_type: str = Field(..., max_length=64)
+    message: str = Field(..., min_length=1, max_length=4000)
+    timestamp_ms: int
+    severity: str = Field(default="info", max_length=32)
+    step_id: Optional[uuid.UUID] = None
+
+
+@router.post("/{session_id}/feedback")
+def post_client_feedback(
+    session_id: uuid.UUID,
+    body: ClientFeedbackBody,
+    db: Annotated[Session, Depends(get_db)],
+    user: StudentUser,
+):
+    """Record client-originated feedback (e.g. TTS played, manual marker)."""
+    sess = db.get(PractiqoSession, session_id)
+    if sess is None or sess.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Session not found")
+    db.add(
+        FeedbackEvent(
+            session_id=session_id,
+            step_id=body.step_id,
+            event_type=body.event_type,
+            message=body.message,
+            timestamp_ms=body.timestamp_ms,
+            severity=body.severity,
+        )
+    )
+    db.commit()
+    return {"ok": True}
+
+
 @router.post("/{session_id}/complete")
 def complete_session(
     session_id: uuid.UUID,
@@ -68,6 +138,10 @@ def complete_session(
         raise HTTPException(status_code=404, detail="Session not found")
     sess.status = "completed"
     sess.ended_at = datetime.now(timezone.utc)
+    if sess.overall_score is None:
+        score, label = finalize_session_scores(db, sess.id)
+        sess.overall_score = score
+        sess.competency_level = label
     db.commit()
     db.refresh(sess)
     return {
@@ -75,6 +149,7 @@ def complete_session(
         "status": sess.status,
         "ended_at": sess.ended_at.isoformat() if sess.ended_at else None,
         "overall_score": float(sess.overall_score) if sess.overall_score is not None else None,
+        "competency_level": sess.competency_level,
     }
 
 
@@ -87,39 +162,10 @@ def session_report(
     sess = db.get(PractiqoSession, session_id)
     if sess is None or sess.user_id != user.id:
         raise HTTPException(status_code=404, detail="Session not found")
-    steps = db.scalars(select(SessionStep).where(SessionStep.session_id == session_id)).all()
-    events = db.scalars(
-        select(FeedbackEvent).where(FeedbackEvent.session_id == session_id).order_by(FeedbackEvent.timestamp_ms)
-    ).all()
-    return {
-        "session": {
-            "id": str(sess.id),
-            "procedure_id": str(sess.procedure_id),
-            "status": sess.status,
-            "started_at": sess.started_at.isoformat() if sess.started_at else None,
-            "ended_at": sess.ended_at.isoformat() if sess.ended_at else None,
-            "overall_score": float(sess.overall_score) if sess.overall_score is not None else None,
-        },
-        "steps": [
-            {
-                "step_id": str(ss.step_id),
-                "status": ss.status,
-                "score": float(ss.score) if ss.score is not None else None,
-                "error_count": ss.error_count,
-            }
-            for ss in steps
-        ],
-        "feedback_timeline": [
-            {
-                "event_type": e.event_type,
-                "message": e.message,
-                "timestamp_ms": e.timestamp_ms,
-                "severity": e.severity,
-            }
-            for e in events
-        ],
-        "competency_level": None,
-    }
+    payload = build_session_report_dict(db, session_id)
+    if payload is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+    return payload
 
 
 class FrameEventBody(BaseModel):
@@ -139,4 +185,12 @@ def frame_event(
     sess = db.get(PractiqoSession, session_id)
     if sess is None or sess.user_id != user.id:
         raise HTTPException(status_code=404, detail="Session not found")
-    return {"ok": True, "received_ms": body.timestamp_ms}
+    engine = process_landmark_frame(
+        db,
+        sess,
+        body.timestamp_ms,
+        body.pose_landmarks if isinstance(body.pose_landmarks, list) else [],
+        body.hands_landmarks if isinstance(body.hands_landmarks, list) else [],
+    )
+    db.refresh(sess)
+    return {"ok": True, "received_ms": body.timestamp_ms, "engine": engine}

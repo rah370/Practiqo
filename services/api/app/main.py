@@ -7,7 +7,7 @@ from app.routers import admin, auth_me, health, instructor, procedures, sessions
 app = FastAPI(
     title="Practiqo API",
     description="Clinical skills training: procedures, sessions, scoring.",
-    version="0.2.1",
+    version="0.3.0",
 )
 
 _settings = get_settings()

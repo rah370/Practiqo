@@ -29,5 +29,23 @@ class SessionApi {
     return jsonDecode(res.body) as Map<String, dynamic>;
   }
 
+  Future<Map<String, dynamic>> completeSession(String sessionId) async {
+    final uri = Uri.parse('${PractiqoConfig.apiBase}/sessions/$sessionId/complete');
+    final res = await _client.post(uri, headers: _headers);
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw Exception('complete session failed: ${res.statusCode} ${res.body}');
+    }
+    return jsonDecode(res.body) as Map<String, dynamic>;
+  }
+
+  Future<Map<String, dynamic>> getReport(String sessionId) async {
+    final uri = Uri.parse('${PractiqoConfig.apiBase}/sessions/$sessionId/report');
+    final res = await _client.get(uri, headers: _headers);
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw Exception('report failed: ${res.statusCode} ${res.body}');
+    }
+    return jsonDecode(res.body) as Map<String, dynamic>;
+  }
+
   void close() => _client.close();
 }

@@ -9,6 +9,7 @@ from app.db.session import get_db
 from app.deps import StudentUser
 from app.models.session import Session as PractiqoSession
 from app.models.user import User
+from app.services.access import can_instructor_access_student
 
 router = APIRouter()
 
@@ -21,6 +22,7 @@ def _session_item(s: PractiqoSession) -> dict:
         "started_at": s.started_at.isoformat() if s.started_at else None,
         "ended_at": s.ended_at.isoformat() if s.ended_at else None,
         "overall_score": float(s.overall_score) if s.overall_score is not None else None,
+        "competency_level": s.competency_level,
     }
 
 
@@ -44,8 +46,14 @@ def list_user_sessions(
     db: Annotated[Session, Depends(get_db)],
     current: StudentUser,
 ):
-    if current.id != user_id and current.role not in ("instructor", "admin"):
-        raise HTTPException(status_code=403, detail="Cannot view other users' sessions")
+    if current.id != user_id:
+        if current.role == "admin":
+            pass
+        elif current.role == "instructor":
+            if not can_instructor_access_student(db, current, user_id):
+                raise HTTPException(status_code=403, detail="Cannot view other users' sessions")
+        else:
+            raise HTTPException(status_code=403, detail="Cannot view other users' sessions")
     target = db.get(User, user_id)
     if target is None:
         raise HTTPException(status_code=404, detail="User not found")

@@ -10,6 +10,7 @@ from app.config import get_settings
 from app.db.session import SessionLocal
 from app.models.feedback_event import FeedbackEvent
 from app.models.session import Session as PractiqoSession
+from app.services.rule_engine import process_landmark_frame
 from app.services.user_sync import get_or_create_dev_user, upsert_user_from_jwt
 
 router = APIRouter()
@@ -85,7 +86,17 @@ async def landmarks_stream(websocket: WebSocket, session_id: str):
                         )
                     )
                     db.commit()
-            await websocket.send_json({"type": "ack", "timestamp_ms": t_ms})
+            engine = process_landmark_frame(
+                db,
+                sess,
+                int(t_ms),
+                pl if isinstance(pl, list) else [],
+                hands if isinstance(hands, list) else [],
+            )
+            db.refresh(sess)
+            await websocket.send_json(
+                {"type": "ack", "timestamp_ms": t_ms, "engine": engine}
+            )
     except WebSocketDisconnect:
         pass
     finally:

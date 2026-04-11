@@ -1,18 +1,22 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:camera/camera.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:google_mlkit_commons/google_mlkit_commons.dart';
+import 'package:flutter_tts/flutter_tts.dart';
 import 'package:google_mlkit_pose_detection/google_mlkit_pose_detection.dart';
 
 import '../api/session_api.dart';
 import '../config.dart';
 import '../streaming/landmark_socket.dart';
+import 'session_report_screen.dart';
 
-/// Live camera + ML Kit pose; streams normalized landmark JSON over WebSocket.
+/// Live camera + ML Kit pose; streams landmarks over WebSocket; shows rule-engine hints and TTS.
 class SessionScreen extends StatefulWidget {
-  const SessionScreen({super.key});
+  const SessionScreen({super.key, required this.procedureId});
+
+  final String procedureId;
 
   @override
   State<SessionScreen> createState() => _SessionScreenState();
@@ -24,15 +28,26 @@ class _SessionScreenState extends State<SessionScreen> {
   LandmarkSocket? _socket;
   StreamSubscription<dynamic>? _wsSub;
   final _api = SessionApi();
+  final FlutterTts _tts = FlutterTts();
+
   String _status = 'Initializing…';
   String? _sessionId;
   int _acks = 0;
   int? _lastProcessMs;
   bool _processing = false;
 
+  String? _stepName;
+  String? _instruction;
+  String? _liveLine;
+  String? _sessionState;
+  double? _overallScore;
+  String? _competency;
+  int _lastSpeakMs = 0;
+
   @override
   void initState() {
     super.initState();
+    unawaited(_tts.setSpeechRate(0.45));
     _boot();
   }
 
@@ -50,21 +65,78 @@ class _SessionScreenState extends State<SessionScreen> {
       _camera = CameraController(cam, ResolutionPreset.medium, enableAudio: false);
       await _camera!.initialize();
       _pose = PoseDetector(options: PoseDetectorOptions());
-      final session = await _api.startSession(PractiqoConfig.handHygieneProcedureId);
+      final session = await _api.startSession(widget.procedureId);
       _sessionId = session['id'] as String?;
       if (_sessionId == null) throw Exception('no session id');
       _socket = LandmarkSocket(_sessionId!);
       _socket!.connect();
-      _wsSub = _socket!.stream?.listen((dynamic e) {
-        if (e is String && e.contains('ack')) {
-          setState(() => _acks++);
-        }
-      });
+      _wsSub = _socket!.stream?.listen(_onWsMessage);
       await _camera!.startImageStream(_onCameraImage);
       setState(() => _status = 'Streaming landmarks');
     } catch (e, st) {
       debugPrint('$e\n$st');
       setState(() => _status = 'Error: $e');
+    }
+  }
+
+  void _onWsMessage(dynamic e) {
+    Map<String, dynamic>? msg;
+    if (e is String) {
+      try {
+        final d = jsonDecode(e);
+        if (d is Map<String, dynamic>) msg = d;
+      } catch (_) {}
+    } else if (e is Map) {
+      msg = Map<String, dynamic>.from(e);
+    }
+    if (msg == null) return;
+
+    if (msg['type'] != 'ack') return;
+    final engine = msg['engine'];
+    if (engine is! Map) {
+      setState(() => _acks++);
+      return;
+    }
+    final eng = Map<String, dynamic>.from(engine);
+    final hints = eng['hints'] as List<dynamic>?;
+    _maybeSpeakHints(hints);
+
+    setState(() {
+      _acks++;
+      _stepName = eng['current_step_name'] as String? ?? _stepName;
+      _instruction = eng['instruction_text'] as String? ?? _instruction;
+      _sessionState = eng['session_status'] as String? ?? _sessionState;
+      if (eng['overall_score'] != null) {
+        _overallScore = (eng['overall_score'] as num).toDouble();
+      }
+      _competency = eng['competency_level'] as String? ?? _competency;
+      if (hints != null && hints.isNotEmpty) {
+        final last = hints.last;
+        if (last is Map && last['message'] != null) {
+          _liveLine = last['message'] as String;
+        }
+      }
+      final st = eng['session_status'] as String?;
+      if (st == 'completed' || eng['done'] == true) {
+        _status = 'Procedure complete';
+        unawaited(_camera?.stopImageStream());
+      }
+    });
+  }
+
+  void _maybeSpeakHints(List<dynamic>? hints) {
+    if (hints == null || hints.isEmpty) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (now - _lastSpeakMs < 3500) return;
+    for (var i = hints.length - 1; i >= 0; i--) {
+      final h = hints[i];
+      if (h is! Map) continue;
+      final voice = h['voice'] as String?;
+      if (voice != null && voice.isNotEmpty) {
+        _lastSpeakMs = now;
+        unawaited(_tts.speak(voice));
+        break;
+      }
     }
   }
 
@@ -131,8 +203,27 @@ class _SessionScreenState extends State<SessionScreen> {
     );
   }
 
+  Future<void> _endSession() async {
+    final id = _sessionId;
+    if (id == null) return;
+    try {
+      await _camera?.stopImageStream();
+    } catch (_) {}
+    setState(() => _status = 'Ending…');
+    try {
+      await _api.completeSession(id);
+    } catch (e) {
+      debugPrint('complete: $e');
+    }
+    if (!mounted) return;
+    await Navigator.of(context).pushReplacement(
+      MaterialPageRoute<void>(builder: (_) => SessionReportScreen(sessionId: id)),
+    );
+  }
+
   @override
   void dispose() {
+    unawaited(_tts.stop());
     unawaited(_wsSub?.cancel());
     unawaited(_camera?.stopImageStream());
     _camera?.dispose();
@@ -146,15 +237,34 @@ class _SessionScreenState extends State<SessionScreen> {
   Widget build(BuildContext context) {
     final cam = _camera;
     return Scaffold(
-      appBar: AppBar(title: const Text('Live session')),
+      appBar: AppBar(
+        title: const Text('Live session'),
+        actions: [
+          TextButton(
+            onPressed: _sessionId == null ? null : _endSession,
+            child: const Text('End & report'),
+          ),
+        ],
+      ),
       body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
             padding: const EdgeInsets.all(12),
-            child: Text(
-              '$_status · session ${_sessionId ?? "…"} · acks $_acks\n'
-              'API: ${PractiqoConfig.apiBase}',
-              style: Theme.of(context).textTheme.bodySmall,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '$_status · acks $_acks\nAPI: ${PractiqoConfig.apiBase}',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+                if (_stepName != null) Text(_stepName!, style: Theme.of(context).textTheme.titleSmall),
+                if (_instruction != null) Text(_instruction!, style: Theme.of(context).textTheme.bodyMedium),
+                if (_liveLine != null)
+                  Text(_liveLine!, style: TextStyle(color: Theme.of(context).colorScheme.primary)),
+                if (_sessionState != null) Text('Session: $_sessionState', style: Theme.of(context).textTheme.labelSmall),
+                if (_overallScore != null) Text('Score: $_overallScore ($_competency)'),
+              ],
             ),
           ),
           Expanded(

@@ -1,14 +1,16 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.db.session import get_db
-from app.deps import StudentUser
+from app.deps import AdminUser, StudentUser
 from app.models.procedure import Procedure
 from app.models.procedure_step import ProcedureStep
+from app.schemas.procedure_import import ProcedureImportPayload, ProcedureMetadataPatch
+from app.services.procedure_admin import import_procedure_from_dict
 
 router = APIRouter()
 
@@ -62,3 +64,57 @@ def get_procedure(
     out = _procedure_summary(p)
     out["steps"] = [_step_out(s) for s in sorted(p.steps, key=lambda x: x.step_order)]
     return out
+
+
+@router.post("")
+def create_procedure(
+    body: ProcedureImportPayload,
+    db: Annotated[Session, Depends(get_db)],
+    _user: AdminUser,
+    activate: bool = Query(default=True, description="Publish as active (default true)"),
+):
+    """Spec: POST /procedures — admin-only; same payload shape as /admin/procedure/import."""
+    try:
+        proc = import_procedure_from_dict(
+            db,
+            {
+                "name": body.name,
+                "description": body.description,
+                "difficulty": body.difficulty,
+                "version": body.version,
+                "steps": body.steps,
+            },
+            activate=activate,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    return {"id": str(proc.id), "status": proc.status, "version": proc.version}
+
+
+@router.put("/{procedure_id}")
+def put_procedure(
+    procedure_id: uuid.UUID,
+    body: ProcedureMetadataPatch,
+    db: Annotated[Session, Depends(get_db)],
+    _user: AdminUser,
+):
+    """Spec: PUT /procedures/{id} — admin metadata update (partial fields allowed)."""
+    p = db.get(Procedure, procedure_id)
+    if p is None:
+        raise HTTPException(status_code=404, detail="Procedure not found")
+    patch = body.model_dump(exclude_unset=True)
+    if "name" in patch and patch["name"] is not None:
+        p.name = str(patch["name"]).strip()
+    if "description" in patch:
+        p.description = patch["description"]
+    if "difficulty" in patch and patch["difficulty"] is not None:
+        p.difficulty = patch["difficulty"]
+    if "status" in patch and patch["status"] is not None:
+        if patch["status"] not in ("draft", "active", "archived"):
+            raise HTTPException(status_code=400, detail="Invalid status")
+        p.status = patch["status"]
+    if "version" in patch and patch["version"] is not None:
+        p.version = patch["version"]
+    db.commit()
+    db.refresh(p)
+    return {"id": str(p.id), "status": p.status, "version": p.version}
