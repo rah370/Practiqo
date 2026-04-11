@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../api/my_sessions_api.dart';
+import 'session_report_screen.dart';
 
 class AttemptsScreen extends StatefulWidget {
   const AttemptsScreen({super.key});
@@ -65,6 +66,15 @@ class _AttemptsScreenState extends State<AttemptsScreen> {
                   title: Text('$status · ${id.length > 8 ? id.substring(0, 8) : id}…'),
                   subtitle: Text('procedure ${s['procedure_id']}'),
                   trailing: score != null ? Text('$score') : null,
+                  onTap: id.isEmpty
+                      ? null
+                      : () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => SessionReportScreen(sessionId: id),
+                            ),
+                          );
+                        },
                 );
               },
             ),

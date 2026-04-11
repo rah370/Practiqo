@@ -41,12 +41,20 @@ export default async function StudentAttemptsPage({ params }: Props) {
           <li className="p-4 text-zinc-500">No attempts.</li>
         ) : (
           data.items.map((a) => (
-            <li key={a.id} className="p-4 text-sm">
-              <span className="font-mono text-zinc-500">{a.id.slice(0, 8)}…</span>
-              <span className="ml-2 text-zinc-700 dark:text-zinc-300">{a.status}</span>
-              {a.overall_score != null ? (
-                <span className="ml-2">Score: {a.overall_score}</span>
-              ) : null}
+            <li key={a.id} className="flex flex-wrap items-center justify-between gap-2 p-4 text-sm">
+              <div>
+                <span className="font-mono text-zinc-500">{a.id.slice(0, 8)}…</span>
+                <span className="ml-2 text-zinc-700 dark:text-zinc-300">{a.status}</span>
+                {a.overall_score != null ? (
+                  <span className="ml-2">Score: {a.overall_score}</span>
+                ) : null}
+              </div>
+              <Link
+                href={`/instructor/session/${a.id}`}
+                className="font-medium text-teal-600 hover:underline dark:text-teal-400"
+              >
+                Open session
+              </Link>
             </li>
           ))
         )}

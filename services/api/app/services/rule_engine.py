@@ -14,12 +14,12 @@ from app.models.procedure_rule import ProcedureRule
 from app.models.session import Session as PractiqoSession
 from app.models.session_step import SessionStep
 
-from .geometry import angle_degrees_at_b, landmark_by_type, point_xy, pose_stats
+from .geometry import angle_degrees_at_b, debug_pose_angles, landmark_by_type, point_xy, pose_stats
 from .scoring import finalize_session_scores
 
 
 def _default_state() -> dict[str, Any]:
-    return {"version": 1, "timing": {}, "feedback_ts": {}}
+    return {"version": 1, "timing": {}, "feedback_ts": {}, "safety_suppress_until_ms": 0}
 
 
 def _load_state(raw: Any) -> dict[str, Any]:
@@ -30,8 +30,19 @@ def _load_state(raw: Any) -> dict[str, Any]:
             s["timing"] = {}
         if "feedback_ts" not in s or not isinstance(s["feedback_ts"], dict):
             s["feedback_ts"] = {}
+        if "safety_suppress_until_ms" not in s:
+            s["safety_suppress_until_ms"] = 0
         return s
     return _default_state()
+
+
+def _severity_rank(severity: str) -> int:
+    s = (severity or "warning").lower()
+    if s == "safety":
+        return 3
+    if s == "warning":
+        return 2
+    return 1
 
 
 def _can_emit_feedback(state: dict[str, Any], key: str, t_ms: int, cooldown_ms: int) -> bool:
@@ -137,7 +148,7 @@ def process_landmark_frame(
 ) -> dict[str, Any]:
     """Advance session step state from one landmark batch. Returns a small debug dict."""
     if session.status != "in_progress":
-        return {"skipped": "session_not_active", "hints": []}
+        return {"skipped": "session_not_active", "hints": [], "angles_debug": {}}
 
     pose = pose_landmarks if isinstance(pose_landmarks, list) else []
 
@@ -146,7 +157,7 @@ def process_landmark_frame(
         db.refresh(session, ["procedure"])
         proc = session.procedure
     if proc is None:
-        return {"error": "no_procedure", "hints": []}
+        return {"error": "no_procedure", "hints": [], "angles_debug": {}}
 
     q = (
         select(SessionStep)
@@ -157,7 +168,7 @@ def process_landmark_frame(
     )
     ordered = db.scalars(q).all()
     if not ordered:
-        return {"error": "no_session_steps", "hints": []}
+        return {"error": "no_session_steps", "hints": [], "angles_debug": {}}
 
     current: Optional[SessionStep] = None
     for ss in ordered:
@@ -175,6 +186,7 @@ def process_landmark_frame(
             "session_status": session.status,
             "overall_score": float(session.overall_score) if session.overall_score is not None else None,
             "competency_level": session.competency_level,
+            "angles_debug": debug_pose_angles(pose),
         }
 
     pstep = current.step
@@ -200,39 +212,60 @@ def process_landmark_frame(
                 "kind": "step_started",
                 "message": (pstep.instruction_text if pstep else "") or "",
                 "voice": (pstep.voice_prompt or pstep.step_name) if pstep else "",
+                "severity": "info",
             }
         )
 
     rules = sorted(pstep.rules, key=lambda r: str(r.id)) if pstep else []
 
     state = _load_state(session.rule_engine_state)
+    safety_until = int(state.get("safety_suppress_until_ms") or 0)
 
+    failed: list[tuple[ProcedureRule, str, str, dict[str, Any]]] = []
     all_ok = True
     for rule in rules:
         if not _evaluate_rule(rule, pose, timestamp_ms, state):
             all_ok = False
+            cfg = rule.rule_config_json if isinstance(rule.rule_config_json, dict) else {}
+            sev = rule.severity or "warning"
             msg = rule.error_message or f"Adjust for rule {rule.rule_type}"
-            key = f"{rule.id}:{rule.rule_type}"
-            if _can_emit_feedback(state, key, timestamp_ms, feedback_cooldown_ms):
-                db.add(
-                    FeedbackEvent(
-                        session_id=session.id,
-                        step_id=current.step_id,
-                        event_type="rule_violation",
-                        message=msg,
-                        timestamp_ms=timestamp_ms,
-                        severity=rule.severity or "warning",
-                    )
-                )
-                current.error_count = int(current.error_count or 0) + 1
-                hints.append(
-                    {
-                        "kind": "correction",
-                        "message": msg,
-                        "voice": msg,
-                        "severity": rule.severity or "warning",
-                    }
-                )
+            failed.append((rule, msg, sev, cfg))
+
+    failed.sort(key=lambda x: _severity_rank(x[2]), reverse=True)
+
+    chosen: Optional[tuple[ProcedureRule, str, str, dict[str, Any]]] = None
+    for rule, msg, sev, cfg in failed:
+        if safety_until > timestamp_ms and _severity_rank(sev) < 3:
+            continue
+        key = f"{rule.id}:{rule.rule_type}"
+        if _can_emit_feedback(state, key, timestamp_ms, feedback_cooldown_ms):
+            chosen = (rule, msg, sev, cfg)
+            break
+
+    if chosen:
+        rule, msg, sev, cfg = chosen
+        voice = str(cfg.get("voice_message") or msg)
+        db.add(
+            FeedbackEvent(
+                session_id=session.id,
+                step_id=current.step_id,
+                event_type="rule_violation",
+                message=msg,
+                timestamp_ms=timestamp_ms,
+                severity=sev,
+            )
+        )
+        current.error_count = int(current.error_count or 0) + 1
+        hints.append(
+            {
+                "kind": "correction",
+                "message": msg,
+                "voice": voice,
+                "severity": sev,
+            }
+        )
+        if _severity_rank(sev) >= 3:
+            state["safety_suppress_until_ms"] = timestamp_ms + 4500
 
     session.rule_engine_state = state
 
@@ -256,6 +289,7 @@ def process_landmark_frame(
                 "kind": "step_completed",
                 "message": f"Step done: {pstep.step_name}" if pstep else "Step done",
                 "voice": "Proceed to the next step",
+                "severity": "info",
             }
         )
         for ss in ordered:
@@ -272,6 +306,7 @@ def process_landmark_frame(
         session.competency_level = label
 
     db.commit()
+    angles_debug = debug_pose_angles(pose)
     return {
         "current_step_id": str(current.step_id),
         "current_step_name": pstep.step_name if pstep else None,
@@ -281,6 +316,7 @@ def process_landmark_frame(
         "overall_score": float(session.overall_score) if session.overall_score is not None else None,
         "competency_level": session.competency_level,
         "hints": hints,
+        "angles_debug": angles_debug,
     }
 
 

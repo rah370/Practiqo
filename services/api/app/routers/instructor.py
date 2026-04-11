@@ -3,11 +3,12 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.deps import InstructorUser
+from app.models.feedback_event import FeedbackEvent
 from app.models.instructor_note import InstructorNote
 from app.models.session import Session as PractiqoSession
 from app.models.user import User
@@ -15,6 +16,69 @@ from app.services.access import can_instructor_access_session, can_instructor_ac
 from app.services.session_report import build_session_report_dict
 
 router = APIRouter()
+
+
+@router.get("/metrics")
+def instructor_metrics(
+    db: Annotated[Session, Depends(get_db)],
+    user: InstructorUser,
+):
+    """Score trends, averages, and common rule_violation messages for accessible students."""
+    q = (
+        select(PractiqoSession)
+        .join(User, PractiqoSession.user_id == User.id)
+        .where(User.role == "student")
+    )
+    if user.role == "instructor":
+        if user.institution_id is None:
+            return {
+                "session_count": 0,
+                "completed_count": 0,
+                "avg_overall_score": None,
+                "score_trend": [],
+                "common_errors": [],
+            }
+        q = q.where(User.institution_id == user.institution_id)
+
+    sessions = db.scalars(q.order_by(PractiqoSession.started_at.desc()).limit(2000)).all()
+    scores = [float(s.overall_score) for s in sessions if s.overall_score is not None]
+    avg = round(sum(scores) / len(scores), 2) if scores else None
+
+    trend: list[dict] = []
+    for s in sessions:
+        if s.status == "completed" and s.overall_score is not None and s.ended_at is not None:
+            trend.append(
+                {
+                    "session_id": str(s.id),
+                    "ended_at": s.ended_at.isoformat(),
+                    "score": float(s.overall_score),
+                }
+            )
+        if len(trend) >= 30:
+            break
+
+    sids = [s.id for s in sessions[:800]]
+    common_errors: list[dict] = []
+    if sids:
+        rows = db.execute(
+            select(FeedbackEvent.message, func.count())
+            .where(
+                FeedbackEvent.session_id.in_(sids),
+                FeedbackEvent.event_type == "rule_violation",
+            )
+            .group_by(FeedbackEvent.message)
+            .order_by(func.count().desc())
+            .limit(10)
+        ).all()
+        common_errors = [{"message": str(r[0]), "count": int(r[1])} for r in rows if r[0]]
+
+    return {
+        "session_count": len(sessions),
+        "completed_count": sum(1 for s in sessions if s.status == "completed"),
+        "avg_overall_score": avg,
+        "score_trend": trend,
+        "common_errors": common_errors,
+    }
 
 
 @router.get("/students")

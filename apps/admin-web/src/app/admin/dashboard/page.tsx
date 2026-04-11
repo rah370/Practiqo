@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { SignOutButton } from "@/components/sign-out-button";
 import { apiFetch } from "@/lib/api";
@@ -18,6 +19,9 @@ export default async function AdminDashboardPage() {
         users_total: number;
         procedures_total: number;
         sessions_total: number;
+        sessions_completed?: number;
+        avg_overall_score?: number | null;
+        rule_violation_events_total?: number;
       })
     : null;
 
@@ -27,10 +31,18 @@ export default async function AdminDashboardPage() {
         <h1 className="text-2xl font-semibold text-zinc-900 dark:text-zinc-50">Platform analytics</h1>
         <SignOutButton />
       </div>
+      <p className="mb-4">
+        <Link
+          href="/admin/procedures"
+          className="text-sm font-medium text-teal-600 hover:underline dark:text-teal-400"
+        >
+          Procedure &amp; rule editor →
+        </Link>
+      </p>
       {!data ? (
         <p className="text-red-600">Could not load analytics (check API and auth).</p>
       ) : (
-        <dl className="grid gap-4 sm:grid-cols-3">
+        <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <div className="rounded-lg border border-zinc-200 p-4 dark:border-zinc-700">
             <dt className="text-sm text-zinc-500">Users</dt>
             <dd className="text-2xl font-semibold">{data.users_total}</dd>
@@ -43,6 +55,24 @@ export default async function AdminDashboardPage() {
             <dt className="text-sm text-zinc-500">Sessions</dt>
             <dd className="text-2xl font-semibold">{data.sessions_total}</dd>
           </div>
+          {data.sessions_completed != null ? (
+            <div className="rounded-lg border border-zinc-200 p-4 dark:border-zinc-700">
+              <dt className="text-sm text-zinc-500">Completed sessions</dt>
+              <dd className="text-2xl font-semibold">{data.sessions_completed}</dd>
+            </div>
+          ) : null}
+          {data.avg_overall_score != null ? (
+            <div className="rounded-lg border border-zinc-200 p-4 dark:border-zinc-700">
+              <dt className="text-sm text-zinc-500">Avg score</dt>
+              <dd className="text-2xl font-semibold">{data.avg_overall_score}</dd>
+            </div>
+          ) : null}
+          {data.rule_violation_events_total != null ? (
+            <div className="rounded-lg border border-zinc-200 p-4 dark:border-zinc-700">
+              <dt className="text-sm text-zinc-500">Rule violations (events)</dt>
+              <dd className="text-2xl font-semibold">{data.rule_violation_events_total}</dd>
+            </div>
+          ) : null}
         </dl>
       )}
     </div>

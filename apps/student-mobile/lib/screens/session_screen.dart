@@ -10,9 +10,10 @@ import 'package:google_mlkit_pose_detection/google_mlkit_pose_detection.dart';
 import '../api/session_api.dart';
 import '../config.dart';
 import '../streaming/landmark_socket.dart';
+import '../widgets/pose_overlay_painter.dart';
 import 'session_report_screen.dart';
 
-/// Live camera + ML Kit pose; streams landmarks over WebSocket; shows rule-engine hints and TTS.
+/// Live camera + ML Kit pose; WebSocket rule engine; TTS with severity-aware cooldown; skeleton overlay.
 class SessionScreen extends StatefulWidget {
   const SessionScreen({super.key, required this.procedureId});
 
@@ -30,7 +31,7 @@ class _SessionScreenState extends State<SessionScreen> {
   final _api = SessionApi();
   final FlutterTts _tts = FlutterTts();
 
-  String _status = 'Initializing…';
+  String _status = 'Consent required…';
   String? _sessionId;
   int _acks = 0;
   int? _lastProcessMs;
@@ -39,20 +40,60 @@ class _SessionScreenState extends State<SessionScreen> {
   String? _stepName;
   String? _instruction;
   String? _liveLine;
+  String _liveSeverity = 'info';
   String? _sessionState;
   double? _overallScore;
   String? _competency;
   int _lastSpeakMs = 0;
+  Map<String, Offset> _normLandmarks = {};
+  String _anglesText = '';
 
   @override
   void initState() {
     super.initState();
     unawaited(_tts.setSpeechRate(0.45));
-    _boot();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _askConsentAndBoot());
+  }
+
+  Future<void> _askConsentAndBoot() async {
+    if (!mounted) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Camera and training notice'),
+        content: const SingleChildScrollView(
+          child: Text(
+            'Practiqo is for skills practice only. It is not medical advice and does not replace an instructor or '
+            'clinical judgment.\n\n'
+            'The app estimates body pose from the camera. Landmark data is sent to Practiqo servers for real-time '
+            'feedback and scoring (not full video by default).\n\n'
+            'Tap “I agree” only if you consent to pose processing under your institution’s policies.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('I agree'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (ok != true) {
+      Navigator.of(context).pop();
+      return;
+    }
+    await _boot();
   }
 
   Future<void> _boot() async {
     try {
+      setState(() => _status = 'Initializing…');
       final cams = await availableCameras();
       if (cams.isEmpty) {
         setState(() => _status = 'No camera found');
@@ -79,6 +120,12 @@ class _SessionScreenState extends State<SessionScreen> {
     }
   }
 
+  int _sevRank(String? s) {
+    if (s == 'safety') return 3;
+    if (s == 'warning') return 2;
+    return 1;
+  }
+
   void _onWsMessage(dynamic e) {
     Map<String, dynamic>? msg;
     if (e is String) {
@@ -101,6 +148,14 @@ class _SessionScreenState extends State<SessionScreen> {
     final hints = eng['hints'] as List<dynamic>?;
     _maybeSpeakHints(hints);
 
+    final ad = eng['angles_debug'];
+    if (ad is Map) {
+      final parts = ad.entries.map((e) => '${e.key}: ${e.value}').join(' · ');
+      if (parts.isNotEmpty) {
+        _anglesText = parts;
+      }
+    }
+
     setState(() {
       _acks++;
       _stepName = eng['current_step_name'] as String? ?? _stepName;
@@ -111,9 +166,20 @@ class _SessionScreenState extends State<SessionScreen> {
       }
       _competency = eng['competency_level'] as String? ?? _competency;
       if (hints != null && hints.isNotEmpty) {
-        final last = hints.last;
-        if (last is Map && last['message'] != null) {
-          _liveLine = last['message'] as String;
+        final list = hints.whereType<Map>().map((x) => Map<String, dynamic>.from(x)).toList()
+          ..sort((a, b) => _sevRank(b['severity'] as String?).compareTo(_sevRank(a['severity'] as String?)));
+        Map<String, dynamic>? correction;
+        for (final h in list) {
+          if (h['kind'] == 'correction') {
+            correction = h;
+            break;
+          }
+        }
+        final pick = correction ?? list.first;
+        final m = pick['message'] as String?;
+        if (m != null && m.isNotEmpty) {
+          _liveLine = m;
+          _liveSeverity = pick['severity'] as String? ?? 'info';
         }
       }
       final st = eng['session_status'] as String?;
@@ -126,17 +192,18 @@ class _SessionScreenState extends State<SessionScreen> {
 
   void _maybeSpeakHints(List<dynamic>? hints) {
     if (hints == null || hints.isEmpty) return;
+    final list = hints.whereType<Map>().map((x) => Map<String, dynamic>.from(x)).toList()
+      ..sort((a, b) => _sevRank(b['severity'] as String?).compareTo(_sevRank(a['severity'] as String?)));
     final now = DateTime.now().millisecondsSinceEpoch;
-    if (now - _lastSpeakMs < 3500) return;
-    for (var i = hints.length - 1; i >= 0; i--) {
-      final h = hints[i];
-      if (h is! Map) continue;
+    for (final h in list) {
       final voice = h['voice'] as String?;
-      if (voice != null && voice.isNotEmpty) {
-        _lastSpeakMs = now;
-        unawaited(_tts.speak(voice));
-        break;
-      }
+      if (voice == null || voice.isEmpty) continue;
+      final sev = h['severity'] as String?;
+      final minGap = sev == 'safety' ? 2000 : 3800;
+      if (now - _lastSpeakMs < minGap) continue;
+      _lastSpeakMs = now;
+      unawaited(_tts.speak(voice));
+      break;
     }
   }
 
@@ -156,9 +223,15 @@ class _SessionScreenState extends State<SessionScreen> {
       final input = _inputImageFromCamera(image, cam);
       if (input == null) return;
       final poses = await pose.processImage(input);
-      if (poses.isEmpty) return;
+      if (poses.isEmpty) {
+        if (mounted) setState(() => _normLandmarks = {});
+        return;
+      }
       final p = poses.first;
       final landmarks = <Map<String, dynamic>>[];
+      final w = image.width.toDouble();
+      final h = image.height.toDouble();
+      final norm = <String, Offset>{};
       p.landmarks.forEach((type, lm) {
         landmarks.add({
           'type': type.name,
@@ -167,7 +240,10 @@ class _SessionScreenState extends State<SessionScreen> {
           'z': lm.z,
           'likelihood': lm.likelihood,
         });
+        norm[type.name] = Offset(lm.x / w, lm.y / h);
       });
+      if (mounted) setState(() => _normLandmarks = norm);
+
       sock.sendLandmarks(
         timestampMs: DateTime.now().millisecondsSinceEpoch,
         poseLandmarks: landmarks,
@@ -201,6 +277,17 @@ class _SessionScreenState extends State<SessionScreen> {
         bytesPerRow: image.planes.first.bytesPerRow,
       ),
     );
+  }
+
+  Color _severityColor(BuildContext context) {
+    switch (_liveSeverity) {
+      case 'safety':
+        return Colors.red.shade700;
+      case 'warning':
+        return Colors.orange.shade800;
+      default:
+        return Theme.of(context).colorScheme.primary;
+    }
   }
 
   Future<void> _endSession() async {
@@ -261,15 +348,41 @@ class _SessionScreenState extends State<SessionScreen> {
                 if (_stepName != null) Text(_stepName!, style: Theme.of(context).textTheme.titleSmall),
                 if (_instruction != null) Text(_instruction!, style: Theme.of(context).textTheme.bodyMedium),
                 if (_liveLine != null)
-                  Text(_liveLine!, style: TextStyle(color: Theme.of(context).colorScheme.primary)),
+                  Material(
+                    color: _severityColor(context).withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(8),
+                    child: Padding(
+                      padding: const EdgeInsets.all(10),
+                      child: Row(
+                        children: [
+                          Icon(Icons.record_voice_over, size: 20, color: _severityColor(context)),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              _liveLine!,
+                              style: TextStyle(color: _severityColor(context), fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 if (_sessionState != null) Text('Session: $_sessionState', style: Theme.of(context).textTheme.labelSmall),
                 if (_overallScore != null) Text('Score: $_overallScore ($_competency)'),
+                if (_anglesText.isNotEmpty)
+                  Text(_anglesText, style: Theme.of(context).textTheme.labelSmall?.copyWith(fontFamily: 'monospace')),
               ],
             ),
           ),
           Expanded(
             child: cam != null && cam.value.isInitialized
-                ? CameraPreview(cam)
+                ? Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      CameraPreview(cam),
+                      CustomPaint(painter: PoseOverlayPainter(_normLandmarks)),
+                    ],
+                  )
                 : const Center(child: CircularProgressIndicator()),
           ),
         ],
