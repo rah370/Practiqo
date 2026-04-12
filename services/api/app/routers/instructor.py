@@ -13,6 +13,7 @@ from app.models.instructor_note import InstructorNote
 from app.models.session import Session as PractiqoSession
 from app.models.user import User
 from app.services.access import can_instructor_access_session, can_instructor_access_student
+from app.services.audit import log_audit_event
 from app.services.session_report import build_session_report_dict
 
 router = APIRouter()
@@ -200,6 +201,15 @@ def add_note(
         raise HTTPException(status_code=403, detail="Cannot access this session")
     n = InstructorNote(session_id=sid, instructor_id=user.id, note=body.note)
     db.add(n)
+    db.flush()
+    log_audit_event(
+        db,
+        actor_user_id=user.id,
+        action="instructor.session.note",
+        target_type="session",
+        target_id=str(sid),
+        meta={"note_len": len(body.note)},
+    )
     db.commit()
     db.refresh(n)
     return {"id": str(n.id), "created_at": n.created_at.isoformat() if n.created_at else None}

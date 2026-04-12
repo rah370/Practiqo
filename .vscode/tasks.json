@@ -1,0 +1,45 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Practiqo: Docker up (Postgres + API)",
+      "type": "shell",
+      "command": "docker compose up --build -d",
+      "options": { "cwd": "${workspaceFolder}" },
+      "group": "build",
+      "presentation": { "reveal": "always", "panel": "shared" }
+    },
+    {
+      "label": "Practiqo: setup-env + Docker up",
+      "type": "shell",
+      "command": "make setup-env && docker compose up --build -d",
+      "options": { "cwd": "${workspaceFolder}" },
+      "group": "build",
+      "presentation": { "reveal": "always", "panel": "shared" }
+    },
+    {
+      "label": "Practiqo: Flutter (Android emulator)",
+      "type": "shell",
+      "command": "cd apps/student-mobile && flutter pub get && flutter run --dart-define=PRACTIQO_API=http://10.0.2.2:8000",
+      "options": { "cwd": "${workspaceFolder}" },
+      "group": "build",
+      "presentation": { "reveal": "always", "panel": "dedicated" }
+    },
+    {
+      "label": "Practiqo: Flutter (iOS Simulator)",
+      "type": "shell",
+      "command": "cd apps/student-mobile && flutter pub get && flutter run --dart-define=PRACTIQO_API=http://127.0.0.1:8000",
+      "options": { "cwd": "${workspaceFolder}" },
+      "group": "build",
+      "presentation": { "reveal": "always", "panel": "dedicated" }
+    },
+    {
+      "label": "Practiqo: Docker down",
+      "type": "shell",
+      "command": "docker compose down",
+      "options": { "cwd": "${workspaceFolder}" },
+      "group": "none",
+      "presentation": { "reveal": "silent", "panel": "shared" }
+    }
+  ]
+}

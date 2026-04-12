@@ -1,3 +1,8 @@
+# Practiqo stack: Postgres + API. From repo root:
+#   docker compose up --build
+# API: http://localhost:8000  ·  DB on host: localhost:5432
+# Copy services/api/.env.example → services/api/.env and set SUPABASE_JWT_SECRET for real auth.
+
 services:
   postgres:
     image: postgres:16-alpine
@@ -9,6 +14,26 @@ services:
       - "5432:5432"
     volumes:
       - practiqo_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U practiqo -d practiqo"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: ./services/api
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_URL: postgresql+psycopg2://practiqo:practiqo@postgres:5432/practiqo
+    env_file:
+      - path: ./services/api/.env
+        required: false
+    depends_on:
+      postgres:
+        condition: service_healthy
 
 volumes:
   practiqo_pg:

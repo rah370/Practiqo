@@ -57,3 +57,6 @@ venv/
 *.egg-info/
 .pytest_cache/
 .mypy_cache/
+
+# Generated API contract (run: make openapi-export)
+services/api/openapi.json

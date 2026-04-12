@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import '../auth/auth_token.dart';
 import '../config.dart';
 
 class MySessionsApi {
@@ -11,8 +12,9 @@ class MySessionsApi {
 
   Map<String, String> get _headers {
     final h = <String, String>{'Content-Type': 'application/json'};
-    if (PractiqoConfig.accessToken.isNotEmpty) {
-      h['Authorization'] = 'Bearer ${PractiqoConfig.accessToken}';
+    final t = practiqoBearerToken();
+    if (t.isNotEmpty) {
+      h['Authorization'] = 'Bearer $t';
     }
     return h;
   }

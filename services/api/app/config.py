@@ -17,6 +17,10 @@ class Settings(BaseSettings):
     # When true, WebSocket landmark stream writes throttled feedback_events (audit / debugging).
     persist_landmark_ticks: bool = False
     landmark_tick_interval_ms: int = 10_000
+    # REST POST /sessions/{id}/frame-event — max requests per client IP per second (0 = disabled).
+    frame_event_rate_per_second: int = 30
+    # WebSocket landmark messages per session per second (0 = disabled).
+    ws_landmarks_rate_per_second: int = 45
 
 
 @lru_cache

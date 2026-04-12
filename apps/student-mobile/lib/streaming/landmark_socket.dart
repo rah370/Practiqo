@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+import '../auth/auth_token.dart';
 import '../config.dart';
 
 /// Sends batched pose landmarks (and empty hands placeholder) to FastAPI WebSocket.
@@ -13,7 +14,7 @@ class LandmarkSocket {
   WebSocketChannel? _channel;
 
   void connect() {
-    final uri = PractiqoConfig.wsLandmarksUri(sessionId);
+    final uri = PractiqoConfig.wsLandmarksUri(sessionId, practiqoBearerToken());
     _channel = WebSocketChannel.connect(uri);
   }
 

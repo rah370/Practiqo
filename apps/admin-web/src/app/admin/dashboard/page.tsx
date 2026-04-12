@@ -20,7 +20,7 @@ export default async function AdminDashboardPage() {
         procedures_total: number;
         sessions_total: number;
         sessions_completed?: number;
-        avg_overall_score?: number | null;
+        overall_score_avg?: number | null;
         rule_violation_events_total?: number;
       })
     : null;
@@ -31,12 +31,18 @@ export default async function AdminDashboardPage() {
         <h1 className="text-2xl font-semibold text-zinc-900 dark:text-zinc-50">Platform analytics</h1>
         <SignOutButton />
       </div>
-      <p className="mb-4">
+      <p className="mb-4 flex flex-wrap gap-x-4 gap-y-2">
         <Link
           href="/admin/procedures"
           className="text-sm font-medium text-teal-600 hover:underline dark:text-teal-400"
         >
           Procedure &amp; rule editor →
+        </Link>
+        <Link
+          href="/admin/audit-events"
+          className="text-sm font-medium text-teal-600 hover:underline dark:text-teal-400"
+        >
+          Audit log →
         </Link>
       </p>
       {!data ? (
@@ -61,10 +67,10 @@ export default async function AdminDashboardPage() {
               <dd className="text-2xl font-semibold">{data.sessions_completed}</dd>
             </div>
           ) : null}
-          {data.avg_overall_score != null ? (
+          {data.overall_score_avg != null ? (
             <div className="rounded-lg border border-zinc-200 p-4 dark:border-zinc-700">
               <dt className="text-sm text-zinc-500">Avg score</dt>
-              <dd className="text-2xl font-semibold">{data.avg_overall_score}</dd>
+              <dd className="text-2xl font-semibold">{data.overall_score_avg}</dd>
             </div>
           ) : null}
           {data.rule_violation_events_total != null ? (

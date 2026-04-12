@@ -8,12 +8,14 @@ from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.deps import AdminUser
+from app.models.audit_event import AuditEvent
 from app.models.feedback_event import FeedbackEvent
 from app.models.institution import Institution
 from app.models.procedure import Procedure
 from app.models.session import Session as PractiqoSession
 from app.models.user import User
 from app.schemas.procedure_import import ProcedureImportPayload, ProcedureMetadataPatch
+from app.services.audit import log_audit_event
 from app.services.procedure_admin import (
     import_procedure_from_dict,
     procedure_full_dict,
@@ -60,6 +62,39 @@ def analytics(
     }
 
 
+@router.get("/audit-events")
+def list_audit_events(
+    db: Annotated[Session, Depends(get_db)],
+    _user: AdminUser,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0, le=10_000),
+    action_prefix: Optional[str] = Query(
+        default=None,
+        max_length=128,
+        description="If set, only events whose action starts with this string (e.g. admin. or student.)",
+    ),
+):
+    q = select(AuditEvent).order_by(AuditEvent.created_at.desc())
+    if action_prefix:
+        q = q.where(AuditEvent.action.startswith(action_prefix.strip()))
+    q = q.offset(offset).limit(limit)
+    rows = db.scalars(q).all()
+    return {
+        "items": [
+            {
+                "id": str(r.id),
+                "actor_user_id": str(r.actor_user_id) if r.actor_user_id else None,
+                "action": r.action,
+                "target_type": r.target_type,
+                "target_id": r.target_id,
+                "meta_json": r.meta_json,
+                "created_at": r.created_at.isoformat() if r.created_at else None,
+            }
+            for r in rows
+        ]
+    }
+
+
 # --- Institutions ---
 
 
@@ -86,10 +121,19 @@ class InstitutionCreate(BaseModel):
 def create_institution(
     body: InstitutionCreate,
     db: Annotated[Session, Depends(get_db)],
-    _user: AdminUser,
+    admin: AdminUser,
 ):
     inst = Institution(name=body.name.strip(), type=body.type.strip() or "school")
     db.add(inst)
+    db.flush()
+    log_audit_event(
+        db,
+        actor_user_id=admin.id,
+        action="admin.institution.create",
+        target_type="institution",
+        target_id=str(inst.id),
+        meta={"name": inst.name},
+    )
     db.commit()
     db.refresh(inst)
     return {"id": str(inst.id), "name": inst.name, "type": inst.type}
@@ -135,7 +179,7 @@ def patch_user(
     user_id: uuid.UUID,
     body: UserPatch,
     db: Annotated[Session, Depends(get_db)],
-    _user: AdminUser,
+    admin: AdminUser,
 ):
     u = db.get(User, user_id)
     if u is None:
@@ -157,6 +201,14 @@ def patch_user(
         if iid is not None and db.get(Institution, iid) is None:
             raise HTTPException(status_code=400, detail="Institution not found")
         u.institution_id = iid
+    log_audit_event(
+        db,
+        actor_user_id=admin.id,
+        action="admin.user.patch",
+        target_type="user",
+        target_id=str(user_id),
+        meta={"fields": list(patch.keys())},
+    )
     db.commit()
     db.refresh(u)
     return {
@@ -214,7 +266,7 @@ def admin_patch_procedure(
     procedure_id: uuid.UUID,
     body: ProcedureMetadataPatch,
     db: Annotated[Session, Depends(get_db)],
-    _user: AdminUser,
+    admin: AdminUser,
 ):
     p = db.get(Procedure, procedure_id)
     if p is None:
@@ -232,6 +284,14 @@ def admin_patch_procedure(
         p.status = patch["status"]
     if "version" in patch and patch["version"] is not None:
         p.version = patch["version"]
+    log_audit_event(
+        db,
+        actor_user_id=admin.id,
+        action="admin.procedure.patch",
+        target_type="procedure",
+        target_id=str(procedure_id),
+        meta={"fields": list(patch.keys())},
+    )
     db.commit()
     db.refresh(p)
     return {"id": str(p.id), "status": p.status, "version": p.version}
@@ -241,7 +301,7 @@ def admin_patch_procedure(
 def import_procedure(
     body: ProcedureImportPayload,
     db: Annotated[Session, Depends(get_db)],
-    _user: AdminUser,
+    admin: AdminUser,
     activate: bool = Query(default=False, description="If true, status=active (publish)"),
 ):
     try:
@@ -255,9 +315,20 @@ def import_procedure(
                 "steps": body.steps,
             },
             activate=activate,
+            commit=False,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
+    log_audit_event(
+        db,
+        actor_user_id=admin.id,
+        action="admin.procedure.import",
+        target_type="procedure",
+        target_id=str(proc.id),
+        meta={"name": proc.name, "activate": activate},
+    )
+    db.commit()
+    db.refresh(proc)
     return {"id": str(proc.id), "status": proc.status, "version": proc.version}
 
 
@@ -270,12 +341,21 @@ def put_procedure_rules(
     procedure_id: uuid.UUID,
     body: RulesReplaceBody,
     db: Annotated[Session, Depends(get_db)],
-    _user: AdminUser,
+    admin: AdminUser,
 ):
     try:
-        n = replace_procedure_rules(db, procedure_id, body.steps)
+        n = replace_procedure_rules(db, procedure_id, body.steps, commit=False)
     except LookupError:
         raise HTTPException(status_code=404, detail="Procedure not found") from None
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
+    log_audit_event(
+        db,
+        actor_user_id=admin.id,
+        action="admin.procedure.rules_replace",
+        target_type="procedure",
+        target_id=str(procedure_id),
+        meta={"steps_updated": n},
+    )
+    db.commit()
     return {"ok": True, "steps_updated": n}

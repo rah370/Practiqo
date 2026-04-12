@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show Platform;
 
 import 'package:camera/camera.dart';
 import 'package:flutter/foundation.dart';
@@ -36,6 +37,7 @@ class _SessionScreenState extends State<SessionScreen> {
   int _acks = 0;
   int? _lastProcessMs;
   bool _processing = false;
+  bool _noCameraAvailable = false;
 
   String? _stepName;
   String? _instruction;
@@ -96,7 +98,10 @@ class _SessionScreenState extends State<SessionScreen> {
       setState(() => _status = 'Initializing…');
       final cams = await availableCameras();
       if (cams.isEmpty) {
-        setState(() => _status = 'No camera found');
+        setState(() {
+          _status = 'No camera found';
+          _noCameraAvailable = true;
+        });
         return;
       }
       final cam = cams.firstWhere(
@@ -279,6 +284,20 @@ class _SessionScreenState extends State<SessionScreen> {
     );
   }
 
+  String _noCameraHelpText() {
+    if (kIsWeb) {
+      return 'This build targets mobile; use the iOS or Android app with a camera.';
+    }
+    if (Platform.isIOS) {
+      return 'The iOS Simulator often reports zero cameras, so live pose tracking cannot start here. '
+          'Your API address (127.0.0.1) is correct for the simulator.\n\n'
+          'Use a physical iPhone, or try Simulator → I/O → Camera / External Camera (or Continuity Camera) '
+          'if your Xcode version offers it, then fully quit and relaunch the app.';
+    }
+    return 'No camera was detected. Grant camera permission in system settings, or use a device or '
+        'Android emulator configured with a camera (e.g. virtual scene / webcam).';
+  }
+
   Color _severityColor(BuildContext context) {
     switch (_liveSeverity) {
       case 'safety':
@@ -375,15 +394,26 @@ class _SessionScreenState extends State<SessionScreen> {
             ),
           ),
           Expanded(
-            child: cam != null && cam.value.isInitialized
-                ? Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      CameraPreview(cam),
-                      CustomPaint(painter: PoseOverlayPainter(_normLandmarks)),
-                    ],
+            child: _noCameraAvailable
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(
+                        _noCameraHelpText(),
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.bodyMedium,
+                      ),
+                    ),
                   )
-                : const Center(child: CircularProgressIndicator()),
+                : cam != null && cam.value.isInitialized
+                    ? Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          CameraPreview(cam),
+                          CustomPaint(painter: PoseOverlayPainter(_normLandmarks)),
+                        ],
+                      )
+                    : const Center(child: CircularProgressIndicator()),
           ),
         ],
       ),

@@ -10,6 +10,7 @@ from app.deps import AdminUser, StudentUser
 from app.models.procedure import Procedure
 from app.models.procedure_step import ProcedureStep
 from app.schemas.procedure_import import ProcedureImportPayload, ProcedureMetadataPatch
+from app.services.audit import log_audit_event
 from app.services.procedure_admin import import_procedure_from_dict
 
 router = APIRouter()
@@ -70,7 +71,7 @@ def get_procedure(
 def create_procedure(
     body: ProcedureImportPayload,
     db: Annotated[Session, Depends(get_db)],
-    _user: AdminUser,
+    admin: AdminUser,
     activate: bool = Query(default=True, description="Publish as active (default true)"),
 ):
     """Spec: POST /procedures — admin-only; same payload shape as /admin/procedure/import."""
@@ -85,9 +86,20 @@ def create_procedure(
                 "steps": body.steps,
             },
             activate=activate,
+            commit=False,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
+    log_audit_event(
+        db,
+        actor_user_id=admin.id,
+        action="admin.procedure.create",
+        target_type="procedure",
+        target_id=str(proc.id),
+        meta={"name": proc.name, "activate": activate, "via": "POST /procedures"},
+    )
+    db.commit()
+    db.refresh(proc)
     return {"id": str(proc.id), "status": proc.status, "version": proc.version}
 
 
@@ -96,7 +108,7 @@ def put_procedure(
     procedure_id: uuid.UUID,
     body: ProcedureMetadataPatch,
     db: Annotated[Session, Depends(get_db)],
-    _user: AdminUser,
+    admin: AdminUser,
 ):
     """Spec: PUT /procedures/{id} — admin metadata update (partial fields allowed)."""
     p = db.get(Procedure, procedure_id)
@@ -115,6 +127,14 @@ def put_procedure(
         p.status = patch["status"]
     if "version" in patch and patch["version"] is not None:
         p.version = patch["version"]
+    log_audit_event(
+        db,
+        actor_user_id=admin.id,
+        action="admin.procedure.put",
+        target_type="procedure",
+        target_id=str(procedure_id),
+        meta={"fields": list(patch.keys()), "via": "PUT /procedures/{id}"},
+    )
     db.commit()
     db.refresh(p)
     return {"id": str(p.id), "status": p.status, "version": p.version}

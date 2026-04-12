@@ -26,7 +26,13 @@ def _rule_row(step_id: uuid.UUID, ru: dict[str, Any]) -> ProcedureRule:
     )
 
 
-def import_procedure_from_dict(db: Session, data: dict[str, Any], *, activate: bool = False) -> Procedure:
+def import_procedure_from_dict(
+    db: Session,
+    data: dict[str, Any],
+    *,
+    activate: bool = False,
+    commit: bool = True,
+) -> Procedure:
     name = (data.get("name") or "").strip()
     if not name:
         raise ValueError("name is required")
@@ -71,8 +77,12 @@ def import_procedure_from_dict(db: Session, data: dict[str, Any], *, activate: b
                 raise ValueError("each rule needs rule_type")
             db.add(_rule_row(ps.id, ru))
 
-    db.commit()
-    db.refresh(proc)
+    if commit:
+        db.commit()
+        db.refresh(proc)
+    else:
+        db.flush()
+        db.refresh(proc)
     return proc
 
 
@@ -80,6 +90,8 @@ def replace_procedure_rules(
     db: Session,
     procedure_id: uuid.UUID,
     steps_payload: list[dict[str, Any]],
+    *,
+    commit: bool = True,
 ) -> int:
     """Replace rules for each step matched by step_order. Returns number of steps updated."""
     proc = db.scalar(
@@ -108,7 +120,10 @@ def replace_procedure_rules(
                 raise ValueError("each rule needs rule_type")
             db.add(_rule_row(step.id, ru))
         updated += 1
-    db.commit()
+    if commit:
+        db.commit()
+    else:
+        db.flush()
     return updated
 
 

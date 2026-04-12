@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/api
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: practiqo
+          POSTGRES_PASSWORD: practiqo
+          POSTGRES_DB: practiqo_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U practiqo -d practiqo_test"
+          --health-interval 3s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql+psycopg2://practiqo:practiqo@localhost:5432/practiqo_test
+      CI: "true"
+      DEV_AUTH_BYPASS: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Alembic migrate
+        run: python -m alembic upgrade head
+      - name: Pytest
+        run: python -m pytest tests/ -q
+      - name: OpenAPI export (smoke)
+        run: PYTHONPATH=. python scripts/export_openapi.py -o /tmp/openapi.json && test -s /tmp/openapi.json
+
+  student-mobile:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/student-mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: dart analyze lib/ test/
+      - run: flutter test

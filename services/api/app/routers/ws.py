@@ -10,6 +10,7 @@ from app.config import get_settings
 from app.db.session import SessionLocal
 from app.models.feedback_event import FeedbackEvent
 from app.models.session import Session as PractiqoSession
+from app.services.rate_limit import allow_message
 from app.services.rule_engine import process_landmark_frame
 from app.services.user_sync import get_or_create_dev_user, upsert_user_from_jwt
 
@@ -63,6 +64,13 @@ async def landmarks_stream(websocket: WebSocket, session_id: str):
             if not isinstance(t_ms, int):
                 await websocket.send_json({"type": "error", "detail": "timestamp_ms required"})
                 continue
+            if settings.ws_landmarks_rate_per_second > 0:
+                rl_key = f"ws:{sid}"
+                if not allow_message(rl_key, settings.ws_landmarks_rate_per_second):
+                    await websocket.send_json(
+                        {"type": "error", "detail": "rate limit exceeded", "timestamp_ms": t_ms}
+                    )
+                    continue
             key = str(sid)
             pl = data.get("pose_landmarks")
             pose_n = len(pl) if isinstance(pl, list) else 0

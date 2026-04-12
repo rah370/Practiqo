@@ -42,7 +42,7 @@ def upgrade() -> None:
             gen_random_uuid(),
             s.id,
             'landmark_visibility',
-            '{{"min_count":12,"min_likelihood":0.22}}'::jsonb,
+            '{{"min_count"\:12,"min_likelihood"\:0.22}}'::jsonb,
             'Stay fully in frame so we can track your form',
             'warning'
         FROM procedure_steps s

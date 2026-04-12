@@ -2,17 +2,20 @@ import uuid
 from datetime import datetime, timezone
 from typing import Annotated, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
+from app.config import get_settings
 from app.db.session import get_db
 from app.deps import StudentUser
 from app.models.feedback_event import FeedbackEvent
 from app.models.procedure import Procedure
 from app.models.session import Session as PractiqoSession
 from app.models.session_step import SessionStep
+from app.services.audit import log_audit_event
+from app.services.rate_limit import allow_message
 from app.services.rule_engine import process_landmark_frame
 from app.services.scoring import finalize_session_scores
 from app.services.session_report import build_session_report_dict
@@ -48,6 +51,14 @@ def start_session(
                 status="pending",
             )
         )
+    log_audit_event(
+        db,
+        actor_user_id=user.id,
+        action="student.session.start",
+        target_type="session",
+        target_id=str(sess.id),
+        meta={"procedure_id": str(body.procedure_id)},
+    )
     db.commit()
     db.refresh(sess)
     return {
@@ -89,6 +100,14 @@ def delete_session(
     sess = db.get(PractiqoSession, session_id)
     if sess is None or sess.user_id != user.id:
         raise HTTPException(status_code=404, detail="Session not found")
+    log_audit_event(
+        db,
+        actor_user_id=user.id,
+        action="student.session.delete",
+        target_type="session",
+        target_id=str(session_id),
+        meta=None,
+    )
     db.delete(sess)
     db.commit()
     return {"ok": True, "id": str(session_id)}
@@ -142,6 +161,14 @@ def complete_session(
         score, label = finalize_session_scores(db, sess.id)
         sess.overall_score = score
         sess.competency_level = label
+    log_audit_event(
+        db,
+        actor_user_id=user.id,
+        action="student.session.complete",
+        target_type="session",
+        target_id=str(session_id),
+        meta={"overall_score": float(sess.overall_score) if sess.overall_score is not None else None},
+    )
     db.commit()
     db.refresh(sess)
     return {
@@ -176,12 +203,19 @@ class FrameEventBody(BaseModel):
 
 @router.post("/{session_id}/frame-event")
 def frame_event(
+    request: Request,
     session_id: uuid.UUID,
     body: FrameEventBody,
     db: Annotated[Session, Depends(get_db)],
     user: StudentUser,
 ):
     """REST fallback for landmark batches (prefer WebSocket for live streams)."""
+    settings = get_settings()
+    if settings.frame_event_rate_per_second > 0:
+        client_host = request.client.host if request.client else "unknown"
+        key = f"frame:{client_host}"
+        if not allow_message(key, settings.frame_event_rate_per_second):
+            raise HTTPException(status_code=429, detail="Too many frame events; slow down or use WebSocket")
     sess = db.get(PractiqoSession, session_id)
     if sess is None or sess.user_id != user.id:
         raise HTTPException(status_code=404, detail="Session not found")
