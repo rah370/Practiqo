@@ -1,0 +1,24 @@
+{
+  "java.configuration.updateBuildConfiguration": "interactive",
+  "dart.runPubGetOnPubspecChanges": "always",
+  // Use JDK 21 for JDT LS + Gradle import. JDK 23 compiles Kotlin DSL to class file v67;
+  // the embedded Gradle script analyzer often runs on an older VM and fails with "Unsupported class file major version 67".
+  // Android Studio's JBR is a reliable JDK 21 on macOS. Override if Studio lives elsewhere or you use Temurin 21.
+  "java.jdt.ls.java.home": "/Applications/Android Studio.app/Contents/jbr/Contents/Home",
+  "java.import.gradle.java.home": "/Applications/Android Studio.app/Contents/jbr/Contents/Home",
+  "gradle.java.home": "/Applications/Android Studio.app/Contents/jbr/Contents/Home",
+  "java.configuration.runtimes": [
+    {
+      "name": "JavaSE-21",
+      "path": "/Applications/Android Studio.app/Contents/jbr/Contents/Home",
+      "default": true
+    }
+  ],
+  "java.import.exclusions": [
+    "**/.pub-cache/**",
+    "**/hosted/pub.dev/**",
+    "${env:HOME}/.pub-cache/**",
+    "${env:USERPROFILE}/.pub-cache/**",
+    "${env:LOCALAPPDATA}/Pub/Cache/**"
+  ]
+}
