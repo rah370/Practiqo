@@ -39,6 +39,9 @@ app.*.map.json
 /android/app/profile
 /android/app/release
 
+# Nested app modules (e.g. apps/student-mobile/android/build)
+apps/*/android/build/
+
 # Web/Node related
 node_modules/
 .next/

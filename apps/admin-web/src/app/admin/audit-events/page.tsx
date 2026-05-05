@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { SignOutButton } from "@/components/sign-out-button";
+import { AdminShell } from "@/components/admin-shell";
 import { apiFetch } from "@/lib/api";
 import { getPractiqoRole } from "@/lib/roles";
 import { createClient } from "@/lib/supabase/server";
@@ -34,53 +34,57 @@ export default async function AdminAuditEventsPage({ searchParams }: PageProps) 
   const data = res.ok ? ((await res.json()) as { items: AuditItem[] }) : null;
 
   return (
-    <div className="mx-auto max-w-4xl p-8">
-      <div className="mb-6 flex items-center justify-between">
-        <div>
-          <Link href="/admin/dashboard" className="text-sm text-teal-600 hover:underline dark:text-teal-400">
-            ← Dashboard
-          </Link>
-          <h1 className="mt-2 text-2xl font-semibold text-zinc-900 dark:text-zinc-50">Audit log</h1>
-          <p className="text-sm text-zinc-600 dark:text-zinc-400">
-            Recent admin, instructor, and student actions. Filter examples:{" "}
-            <Link href="/admin/audit-events?prefix=student." className="text-teal-600 hover:underline dark:text-teal-400">
-              student.
-            </Link>
-            {" · "}
-            <Link href="/admin/audit-events?prefix=admin." className="text-teal-600 hover:underline dark:text-teal-400">
-              admin.
-            </Link>
-          </p>
-        </div>
-        <SignOutButton />
+    <AdminShell
+      eyebrow="Compliance"
+      title="Audit log"
+      subtitle="Trace actions across admin, instructor, and student flows."
+      nav={[
+        { href: "/admin/dashboard", label: "Dashboard" },
+        { href: "/admin/procedures", label: "Templates" },
+        { href: "/admin/audit-events", label: "Audit log", active: true },
+      ]}
+    >
+      <div className="mb-4 flex flex-wrap items-center gap-2 text-xs text-zinc-600 dark:text-zinc-300">
+        <span>Quick filters:</span>
+        <Link href="/admin/audit-events?prefix=student." className="rounded-full bg-zinc-100 px-2 py-1 dark:bg-zinc-800">
+          student.
+        </Link>
+        <Link href="/admin/audit-events?prefix=admin." className="rounded-full bg-zinc-100 px-2 py-1 dark:bg-zinc-800">
+          admin.
+        </Link>
+        <Link href="/admin/audit-events?prefix=instructor." className="rounded-full bg-zinc-100 px-2 py-1 dark:bg-zinc-800">
+          instructor.
+        </Link>
       </div>
       {!data ? (
-        <p className="text-red-600">Could not load audit events.</p>
+        <p className="pq-surface p-5 text-sm text-red-600">Could not load audit events.</p>
       ) : data.items.length === 0 ? (
-        <p className="text-zinc-600 dark:text-zinc-400">No events yet.</p>
+        <p className="pq-surface p-5 text-sm text-zinc-600 dark:text-zinc-300">No events yet.</p>
       ) : (
-        <div className="overflow-x-auto rounded-lg border border-zinc-200 dark:border-zinc-700">
-          <table className="w-full min-w-[640px] text-left text-sm">
-            <thead className="border-b border-zinc-200 bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900/50">
+        <div className="pq-surface overflow-x-auto">
+          <table className="w-full min-w-[760px] text-left text-sm">
+            <thead className="border-b border-zinc-200/80 bg-zinc-50/70 dark:border-zinc-700 dark:bg-zinc-900/50">
               <tr>
-                <th className="px-3 py-2 font-medium text-zinc-700 dark:text-zinc-300">Time</th>
-                <th className="px-3 py-2 font-medium text-zinc-700 dark:text-zinc-300">Action</th>
-                <th className="px-3 py-2 font-medium text-zinc-700 dark:text-zinc-300">Actor</th>
-                <th className="px-3 py-2 font-medium text-zinc-700 dark:text-zinc-300">Target</th>
-                <th className="px-3 py-2 font-medium text-zinc-700 dark:text-zinc-300">Meta</th>
+                <th className="px-4 py-3 font-semibold text-zinc-700 dark:text-zinc-300">Time</th>
+                <th className="px-4 py-3 font-semibold text-zinc-700 dark:text-zinc-300">Action</th>
+                <th className="px-4 py-3 font-semibold text-zinc-700 dark:text-zinc-300">Actor</th>
+                <th className="px-4 py-3 font-semibold text-zinc-700 dark:text-zinc-300">Target</th>
+                <th className="px-4 py-3 font-semibold text-zinc-700 dark:text-zinc-300">Meta</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-zinc-200 dark:divide-zinc-700">
+            <tbody className="divide-y divide-zinc-200/80 dark:divide-zinc-800">
               {data.items.map((row) => (
                 <tr key={row.id} className="align-top">
-                  <td className="whitespace-nowrap px-3 py-2 font-mono text-xs text-zinc-600 dark:text-zinc-400">
+                  <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-zinc-600 dark:text-zinc-300">
                     {row.created_at ? new Date(row.created_at).toLocaleString() : "—"}
                   </td>
-                  <td className="px-3 py-2 text-zinc-900 dark:text-zinc-100">{row.action}</td>
-                  <td className="px-3 py-2 font-mono text-xs text-zinc-600 dark:text-zinc-400">
-                    {row.actor_user_id ?? "—"}
+                  <td className="px-4 py-3">
+                    <span className="rounded-md bg-blue-50 px-2 py-1 font-mono text-xs text-blue-700 dark:bg-blue-900/30 dark:text-blue-300">
+                      {row.action}
+                    </span>
                   </td>
-                  <td className="px-3 py-2 text-xs text-zinc-600 dark:text-zinc-400">
+                  <td className="px-4 py-3 font-mono text-xs text-zinc-600 dark:text-zinc-300">{row.actor_user_id ?? "—"}</td>
+                  <td className="px-4 py-3 text-xs text-zinc-600 dark:text-zinc-300">
                     {row.target_type && row.target_id ? (
                       <span>
                         {row.target_type} <span className="font-mono">{row.target_id}</span>
@@ -89,7 +93,7 @@ export default async function AdminAuditEventsPage({ searchParams }: PageProps) 
                       "—"
                     )}
                   </td>
-                  <td className="max-w-[240px] truncate px-3 py-2 font-mono text-xs text-zinc-500 dark:text-zinc-500">
+                  <td className="max-w-[320px] truncate px-4 py-3 font-mono text-xs text-zinc-500 dark:text-zinc-400">
                     {row.meta_json ? JSON.stringify(row.meta_json) : "—"}
                   </td>
                 </tr>
@@ -98,6 +102,6 @@ export default async function AdminAuditEventsPage({ searchParams }: PageProps) 
           </table>
         </div>
       )}
-    </div>
+    </AdminShell>
   );
 }

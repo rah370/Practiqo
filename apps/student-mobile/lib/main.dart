@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'config.dart';
+import 'theme/practiqo_theme.dart';
 import 'widgets/auth_shell.dart';
 
 Future<void> main() async {
@@ -27,7 +28,7 @@ class PractiqoApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'Practiqo',
-      theme: ThemeData(colorSchemeSeed: Colors.teal, useMaterial3: true),
+      theme: buildPractiqoTheme(),
       home: const AuthShell(),
     );
   }

@@ -28,5 +28,9 @@
 	<string>MainMenu</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Practiqo needs the camera to record your practice session and analyze your pose in real time.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Practiqo does not record audio, but the camera plugin requires this entry to initialize.</string>
 </dict>
 </plist>

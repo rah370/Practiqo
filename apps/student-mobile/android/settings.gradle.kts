@@ -1,3 +1,5 @@
+rootProject.name = "practiqo_student_mobile_android"
+
 pluginManagement {
     val flutterSdkPath =
         run {
@@ -21,6 +23,8 @@ plugins {
     id("dev.flutter.flutter-plugin-loader") version "1.0.0"
     id("com.android.application") version "8.11.1" apply false
     id("org.jetbrains.kotlin.android") version "2.2.20" apply false
+    // Auto-provision JDK 17 for JavaCompile toolchains (fixes JDK 23+ javac crashes in plugins, e.g. camera_android_camerax).
+    id("org.gradle.toolchains.foojay-resolver-convention") version "0.9.0"
 }
 
 include(":app")

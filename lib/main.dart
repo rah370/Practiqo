@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:camera/camera.dart';
-import 'package:flutter/foundation.dart';
+import 'package:flutter/foundation.dart' show WriteBuffer;
 import 'package:flutter/material.dart';
 import 'package:google_mlkit_pose_detection/google_mlkit_pose_detection.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -19,8 +19,11 @@ class CameraCheckPage extends StatefulWidget {
 }
 
 class _CameraCheckPageState extends State<CameraCheckPage> {
+  /// `package:camera` only registers Android, iOS, and Web — not desktop.
+  bool _cameraPackageUnsupportedOnThisPlatform = false;
   CameraController? _controller;
-  final PoseDetector _poseDetector = PoseDetector(options: PoseDetectorOptions());
+  /// ML Kit Pose is only implemented for iOS and Android.
+  PoseDetector? _poseDetector;
   bool _isBusy = false;
   List<Pose> _poses = [];
   Size? _imageSize;
@@ -28,46 +31,60 @@ class _CameraCheckPageState extends State<CameraCheckPage> {
   @override
   void initState() {
     super.initState();
+    if (Platform.isIOS || Platform.isAndroid) {
+      _poseDetector = PoseDetector(options: PoseDetectorOptions());
+    }
     _initialize();
   }
 
   Future<void> _initialize() async {
-    final status = await Permission.camera.request();
-    if (status.isGranted) {
-      final cameras = await availableCameras();
-      if (cameras.isEmpty) return;
-
-      // Prefer front camera for "check"
-      final camera = cameras.firstWhere(
-        (c) => c.lensDirection == CameraLensDirection.front,
-        orElse: () => cameras.first,
-      );
-
-      _controller = CameraController(
-        camera,
-        ResolutionPreset.medium,
-        enableAudio: false,
-        imageFormatGroup: Platform.isAndroid
-            ? ImageFormatGroup.yuv420
-            : ImageFormatGroup.bgra8888,
-      );
-
-      await _controller!.initialize();
-      if (!mounted) return;
-
-      _controller!.startImageStream(_processImage);
-      setState(() {});
+    if (!Platform.isIOS && !Platform.isAndroid) {
+      if (mounted) {
+        setState(() => _cameraPackageUnsupportedOnThisPlatform = true);
+      }
+      return;
     }
+
+    final status = await Permission.camera.request();
+    if (!status.isGranted) return;
+
+    final cameras = await availableCameras();
+    if (cameras.isEmpty) return;
+
+    // Prefer front camera for "check"
+    final camera = cameras.firstWhere(
+      (c) => c.lensDirection == CameraLensDirection.front,
+      orElse: () => cameras.first,
+    );
+
+    _controller = CameraController(
+      camera,
+      ResolutionPreset.medium,
+      enableAudio: false,
+      imageFormatGroup: Platform.isAndroid
+          ? ImageFormatGroup.yuv420
+          : ImageFormatGroup.bgra8888,
+    );
+
+    await _controller!.initialize();
+    if (!mounted) return;
+
+    if (_poseDetector != null) {
+      _controller!.startImageStream(_processImage);
+    }
+    setState(() {});
   }
 
   @override
   void dispose() {
     _controller?.dispose();
-    _poseDetector.close();
+    _poseDetector?.close();
     super.dispose();
   }
 
   void _processImage(CameraImage image) async {
+    final detector = _poseDetector;
+    if (detector == null) return;
     if (_isBusy) return;
     _isBusy = true;
 
@@ -75,7 +92,7 @@ class _CameraCheckPageState extends State<CameraCheckPage> {
       final inputImage = _inputImageFromCameraImage(image);
       if (inputImage == null) return;
 
-      final poses = await _poseDetector.processImage(inputImage);
+      final poses = await detector.processImage(inputImage);
       
       if (mounted) {
         setState(() {
@@ -122,6 +139,23 @@ class _CameraCheckPageState extends State<CameraCheckPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (_cameraPackageUnsupportedOnThisPlatform) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Camera & Pose Check')),
+        body: const Center(
+          child: Padding(
+            padding: EdgeInsets.all(24),
+            child: Text(
+              'This demo uses package:camera and ML Kit pose detection, which run on '
+              'iOS and Android. On macOS, use flutter run with an iOS simulator or '
+              'Android emulator, or deploy to a physical phone.',
+              textAlign: TextAlign.center,
+            ),
+          ),
+        ),
+      );
+    }
+
     if (_controller == null || !_controller!.value.isInitialized) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
@@ -145,7 +179,9 @@ class _CameraCheckPageState extends State<CameraCheckPage> {
                 padding: const EdgeInsets.all(8),
                 color: Colors.black54,
                 child: Text(
-                  'Poses detected: ${_poses.length}',
+                  _poseDetector == null
+                      ? 'Camera preview — pose detection runs on iOS/Android only'
+                      : 'Poses detected: ${_poses.length}',
                   style: const TextStyle(color: Colors.white),
                 ),
               ),

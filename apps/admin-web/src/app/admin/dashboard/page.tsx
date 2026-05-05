@@ -1,6 +1,6 @@
-import Link from "next/link";
 import { redirect } from "next/navigation";
-import { SignOutButton } from "@/components/sign-out-button";
+import Link from "next/link";
+import { AdminShell } from "@/components/admin-shell";
 import { apiFetch } from "@/lib/api";
 import { getPractiqoRole } from "@/lib/roles";
 import { createClient } from "@/lib/supabase/server";
@@ -26,61 +26,61 @@ export default async function AdminDashboardPage() {
     : null;
 
   return (
-    <div className="mx-auto max-w-3xl p-8">
-      <div className="mb-6 flex items-center justify-between">
-        <h1 className="text-2xl font-semibold text-zinc-900 dark:text-zinc-50">Platform analytics</h1>
-        <SignOutButton />
-      </div>
-      <p className="mb-4 flex flex-wrap gap-x-4 gap-y-2">
-        <Link
-          href="/admin/procedures"
-          className="text-sm font-medium text-teal-600 hover:underline dark:text-teal-400"
-        >
-          Procedure &amp; rule editor →
-        </Link>
-        <Link
-          href="/admin/audit-events"
-          className="text-sm font-medium text-teal-600 hover:underline dark:text-teal-400"
-        >
-          Audit log →
-        </Link>
-      </p>
+    <AdminShell
+      eyebrow="Admin Console"
+      title="Platform analytics"
+      subtitle="Live adoption and quality metrics across institutions."
+      nav={[
+        { href: "/admin/dashboard", label: "Dashboard", active: true },
+        { href: "/admin/procedures", label: "Templates" },
+        { href: "/admin/audit-events", label: "Audit log" },
+      ]}
+    >
       {!data ? (
-        <p className="text-red-600">Could not load analytics (check API and auth).</p>
+        <p className="pq-surface p-5 text-sm text-red-600">Could not load analytics (check API and auth).</p>
       ) : (
-        <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          <div className="rounded-lg border border-zinc-200 p-4 dark:border-zinc-700">
-            <dt className="text-sm text-zinc-500">Users</dt>
-            <dd className="text-2xl font-semibold">{data.users_total}</dd>
-          </div>
-          <div className="rounded-lg border border-zinc-200 p-4 dark:border-zinc-700">
-            <dt className="text-sm text-zinc-500">Procedures</dt>
-            <dd className="text-2xl font-semibold">{data.procedures_total}</dd>
-          </div>
-          <div className="rounded-lg border border-zinc-200 p-4 dark:border-zinc-700">
-            <dt className="text-sm text-zinc-500">Sessions</dt>
-            <dd className="text-2xl font-semibold">{data.sessions_total}</dd>
-          </div>
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          <MetricCard label="Users" value={data.users_total} accent="text-blue-700 dark:text-blue-300" />
+          <MetricCard label="Procedures" value={data.procedures_total} accent="text-teal-700 dark:text-teal-300" />
+          <MetricCard label="Sessions" value={data.sessions_total} accent="text-indigo-700 dark:text-indigo-300" />
           {data.sessions_completed != null ? (
-            <div className="rounded-lg border border-zinc-200 p-4 dark:border-zinc-700">
-              <dt className="text-sm text-zinc-500">Completed sessions</dt>
-              <dd className="text-2xl font-semibold">{data.sessions_completed}</dd>
-            </div>
+            <MetricCard label="Completed sessions" value={data.sessions_completed} accent="text-emerald-700 dark:text-emerald-300" />
           ) : null}
           {data.overall_score_avg != null ? (
-            <div className="rounded-lg border border-zinc-200 p-4 dark:border-zinc-700">
-              <dt className="text-sm text-zinc-500">Avg score</dt>
-              <dd className="text-2xl font-semibold">{data.overall_score_avg}</dd>
-            </div>
+            <MetricCard label="Avg score" value={data.overall_score_avg} accent="text-violet-700 dark:text-violet-300" />
           ) : null}
           {data.rule_violation_events_total != null ? (
-            <div className="rounded-lg border border-zinc-200 p-4 dark:border-zinc-700">
-              <dt className="text-sm text-zinc-500">Rule violations (events)</dt>
-              <dd className="text-2xl font-semibold">{data.rule_violation_events_total}</dd>
-            </div>
+            <MetricCard
+              label="Rule violations"
+              value={data.rule_violation_events_total}
+              accent="text-rose-700 dark:text-rose-300"
+            />
           ) : null}
-        </dl>
+          <div className="pq-surface p-5 md:col-span-2 xl:col-span-3">
+            <h2 className="text-sm font-bold uppercase tracking-widest text-zinc-500 dark:text-zinc-400">Quick actions</h2>
+            <div className="mt-3 flex flex-wrap gap-3">
+              <Link href="/admin/procedures" className="rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white">
+                Open procedure editor
+              </Link>
+              <Link
+                href="/admin/audit-events"
+                className="rounded-xl border border-zinc-200 bg-white px-4 py-2 text-sm font-semibold text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
+              >
+                Review audit log
+              </Link>
+            </div>
+          </div>
+        </div>
       )}
-    </div>
+    </AdminShell>
+  );
+}
+
+function MetricCard({ label, value, accent }: { label: string; value: number; accent: string }) {
+  return (
+    <article className="pq-surface p-5">
+      <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-zinc-500 dark:text-zinc-400">{label}</p>
+      <p className={`mt-2 text-3xl font-extrabold tracking-tight ${accent}`}>{value}</p>
+    </article>
   );
 }

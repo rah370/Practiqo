@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { SignOutButton } from "@/components/sign-out-button";
+import { AdminShell } from "@/components/admin-shell";
 import { apiFetch } from "@/lib/api";
 import { getPractiqoRole } from "@/lib/roles";
 import { createClient } from "@/lib/supabase/server";
@@ -21,39 +21,51 @@ export default async function AdminProceduresPage() {
     : null;
 
   return (
-    <div className="mx-auto max-w-3xl p-8">
-      <div className="mb-6 flex items-center justify-between">
-        <div>
-          <Link href="/admin/dashboard" className="text-sm text-teal-600 hover:underline dark:text-teal-400">
-            ← Dashboard
-          </Link>
-          <h1 className="mt-2 text-2xl font-semibold text-zinc-900 dark:text-zinc-50">Procedures</h1>
-          <p className="text-sm text-zinc-600 dark:text-zinc-400">Edit metadata, prompts, and rule JSON.</p>
-        </div>
-        <SignOutButton />
-      </div>
+    <AdminShell
+      eyebrow="Procedure Templates"
+      title="Clinical procedure templates"
+      subtitle="Manage simulation protocols, metadata, and rule definitions."
+      nav={[
+        { href: "/admin/dashboard", label: "Dashboard" },
+        { href: "/admin/procedures", label: "Templates", active: true },
+        { href: "/admin/audit-events", label: "Audit log" },
+      ]}
+    >
       {!data ? (
-        <p className="text-red-600">Could not load procedures.</p>
+        <p className="pq-surface p-5 text-sm text-red-600">Could not load procedures.</p>
       ) : (
-        <ul className="divide-y divide-zinc-200 rounded-lg border border-zinc-200 dark:divide-zinc-700 dark:border-zinc-700">
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {data.items.map((p) => (
-            <li key={p.id} className="flex items-center justify-between p-4">
-              <div>
-                <p className="font-medium text-zinc-900 dark:text-zinc-50">{p.name}</p>
-                <p className="text-xs text-zinc-500">
-                  {p.status} · v{p.version} · {p.difficulty}
-                </p>
+            <article key={p.id} className="pq-surface flex flex-col p-5">
+              <div className="mb-4 flex items-start justify-between gap-3">
+                <h2 className="text-lg font-bold text-zinc-900 dark:text-zinc-50">{p.name}</h2>
+                <span
+                  className={
+                    p.status === "active"
+                      ? "rounded-full bg-emerald-100 px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300"
+                      : p.status === "archived"
+                        ? "rounded-full bg-zinc-200 px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
+                        : "rounded-full bg-amber-100 px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-amber-700 dark:bg-amber-900/40 dark:text-amber-300"
+                  }
+                >
+                  {p.status}
+                </span>
               </div>
-              <Link
-                href={`/admin/procedures/${p.id}`}
-                className="text-sm font-medium text-teal-600 hover:underline dark:text-teal-400"
-              >
-                Edit
-              </Link>
-            </li>
+              <p className="mb-5 text-xs text-zinc-500">
+                Version {p.version} · {p.difficulty}
+              </p>
+              <div className="mt-auto">
+                <Link
+                  href={`/admin/procedures/${p.id}`}
+                  className="inline-flex items-center rounded-xl bg-blue-600 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-500"
+                >
+                  Edit template
+                </Link>
+              </div>
+            </article>
           ))}
-        </ul>
+        </div>
       )}
-    </div>
+    </AdminShell>
   );
 }

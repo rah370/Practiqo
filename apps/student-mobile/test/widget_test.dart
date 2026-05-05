@@ -8,7 +8,7 @@ void main() {
     await tester.pumpWidget(const PractiqoApp());
     await tester.pump();
 
-    expect(find.text('Practiqo'), findsWidgets);
+    expect(find.textContaining('Practiqo'), findsWidgets);
   });
 
   testWidgets('AuthShell shows home when Supabase is not configured', (WidgetTester tester) async {
@@ -19,6 +19,6 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.text('Procedures'), findsOneWidget);
+    expect(find.text('Select a procedure'), findsOneWidget);
   });
 }

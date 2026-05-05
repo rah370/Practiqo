@@ -9,9 +9,10 @@ import 'package:flutter_tts/flutter_tts.dart';
 import 'package:google_mlkit_pose_detection/google_mlkit_pose_detection.dart';
 
 import '../api/session_api.dart';
-import '../config.dart';
 import '../streaming/landmark_socket.dart';
+import '../theme/practiqo_theme.dart';
 import '../widgets/pose_overlay_painter.dart';
+import '../widgets/practiqo_brand.dart';
 import 'session_report_screen.dart';
 
 /// Live camera + ML Kit pose; WebSocket rule engine; TTS with severity-aware cooldown; skeleton overlay.
@@ -49,6 +50,10 @@ class _SessionScreenState extends State<SessionScreen> {
   int _lastSpeakMs = 0;
   Map<String, Offset> _normLandmarks = {};
   String _anglesText = '';
+
+  DateTime? _sessionStart;
+  Timer? _uiTimer;
+  bool _paused = false;
 
   @override
   void initState() {
@@ -118,6 +123,11 @@ class _SessionScreenState extends State<SessionScreen> {
       _socket!.connect();
       _wsSub = _socket!.stream?.listen(_onWsMessage);
       await _camera!.startImageStream(_onCameraImage);
+      _sessionStart = DateTime.now();
+      _uiTimer?.cancel();
+      _uiTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (mounted) setState(() {});
+      });
       setState(() => _status = 'Streaming landmarks');
     } catch (e, st) {
       debugPrint('$e\n$st');
@@ -217,6 +227,7 @@ class _SessionScreenState extends State<SessionScreen> {
     final cam = _camera;
     final sock = _socket;
     if (pose == null || cam == null || sock == null || !cam.value.isInitialized) return;
+    if (_paused) return;
     if (_processing) return;
 
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -327,8 +338,68 @@ class _SessionScreenState extends State<SessionScreen> {
     );
   }
 
+  String _elapsedMmSs() {
+    final start = _sessionStart;
+    if (start == null) return '00:00';
+    final d = DateTime.now().difference(start);
+    final m = d.inMinutes.remainder(99).toString().padLeft(2, '0');
+    final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
+    return '$m:$s';
+  }
+
+  Future<void> _confirmLeave() async {
+    if (_sessionId == null) {
+      if (mounted) Navigator.of(context).pop();
+      return;
+    }
+    final leave = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Leave session?'),
+        content: const Text('You can return from Practice anytime. End session saves a report.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Stay')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Leave')),
+        ],
+      ),
+    );
+    if (leave == true && mounted) Navigator.of(context).pop();
+  }
+
+  void _showHelp() {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(24, 8, 24, 32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Tips', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
+            const SizedBox(height: 12),
+            const Text(
+              '• Stay in frame so pose tracking can see you.\n'
+              '• Follow voice and on-screen cues.\n'
+              '• Pause if you need a break; landmarks pause sending while paused.\n'
+              '• End session when you are done to view your report.',
+            ),
+            if (_anglesText.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              Text(
+                'Angles (debug)\n$_anglesText',
+                style: const TextStyle(fontSize: 11, fontFamily: 'monospace', height: 1.3),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   void dispose() {
+    _uiTimer?.cancel();
     unawaited(_tts.stop());
     unawaited(_wsSub?.cancel());
     unawaited(_camera?.stopImageStream());
@@ -342,80 +413,315 @@ class _SessionScreenState extends State<SessionScreen> {
   @override
   Widget build(BuildContext context) {
     final cam = _camera;
+    final feedbackLine = _liveLine ??
+        _instruction ??
+        (_overallScore != null ? 'Current score: ${_overallScore!.toStringAsFixed(0)}${_competency != null ? ' ($_competency)' : ''}' : null) ??
+        'Position yourself in frame. Live feedback will appear here.';
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Live session'),
-        actions: [
-          TextButton(
-            onPressed: _sessionId == null ? null : _endSession,
-            child: const Text('End & report'),
-          ),
-        ],
-      ),
+      backgroundColor: PractiqoColors.primary,
       body: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          SafeArea(
+            bottom: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+              child: Row(
+                children: [
+                  IconButton.filledTonal(
+                    style: IconButton.styleFrom(
+                      backgroundColor: Colors.white.withValues(alpha: 0.2),
+                      foregroundColor: Colors.white,
+                    ),
+                    onPressed: _confirmLeave,
+                    icon: const Icon(Icons.arrow_back_rounded),
+                  ),
+                  const Expanded(child: Center(child: PractiqoWordmark(compact: true))),
+                  IconButton.filledTonal(
+                    style: IconButton.styleFrom(
+                      backgroundColor: Colors.white.withValues(alpha: 0.2),
+                      foregroundColor: Colors.white,
+                    ),
+                    onPressed: _showHelp,
+                    icon: const Icon(Icons.help_outline_rounded),
+                  ),
+                ],
+              ),
+            ),
+          ),
           Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '$_status · acks $_acks\nAPI: ${PractiqoConfig.apiBase}',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-                if (_stepName != null) Text(_stepName!, style: Theme.of(context).textTheme.titleSmall),
-                if (_instruction != null) Text(_instruction!, style: Theme.of(context).textTheme.bodyMedium),
-                if (_liveLine != null)
-                  Material(
-                    color: _severityColor(context).withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(8),
-                    child: Padding(
-                      padding: const EdgeInsets.all(10),
-                      child: Row(
-                        children: [
-                          Icon(Icons.record_voice_over, size: 20, color: _severityColor(context)),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              _liveLine!,
-                              style: TextStyle(color: _severityColor(context), fontWeight: FontWeight.w600),
-                            ),
-                          ),
-                        ],
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Card(
+              margin: EdgeInsets.zero,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                child: Row(
+                  children: [
+                    const Icon(Icons.hearing_outlined, color: PractiqoColors.primary, size: 22),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        _stepName != null ? 'Step: $_stepName' : _status,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
                       ),
                     ),
+                    Icon(Icons.timer_outlined, size: 18, color: PractiqoColors.textMuted.withValues(alpha: 0.9)),
+                    const SizedBox(width: 4),
+                    Text(
+                      _elapsedMmSs(),
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Expanded(
+            child: ClipRRect(
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+              child: ColoredBox(
+                color: Colors.black,
+                child: _noCameraAvailable
+                    ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Text(
+                            _noCameraHelpText(),
+                            textAlign: TextAlign.center,
+                            style: Theme.of(context).textTheme.bodyLarge?.copyWith(color: Colors.white70),
+                          ),
+                        ),
+                      )
+                    : cam != null && cam.value.isInitialized
+                        ? Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              CameraPreview(cam),
+                              if (!_paused) CustomPaint(painter: PoseOverlayPainter(_normLandmarks)),
+                              Positioned(
+                                top: 14,
+                                left: 14,
+                                child: _pill(
+                                  label: 'LIVE',
+                                  icon: Icons.fiber_manual_record,
+                                  iconColor: PractiqoColors.green,
+                                  fg: Colors.white,
+                                  bg: Colors.black.withValues(alpha: 0.45),
+                                ),
+                              ),
+                              Positioned(
+                                top: 14,
+                                right: 14,
+                                child: _pill(
+                                  label: 'AI listening',
+                                  icon: Icons.graphic_eq_rounded,
+                                  iconColor: Colors.white,
+                                  fg: Colors.white,
+                                  bg: Colors.black.withValues(alpha: 0.45),
+                                ),
+                              ),
+                              ..._feedbackBadges(context),
+                              if (_paused)
+                                Container(
+                                  color: Colors.black54,
+                                  alignment: Alignment.center,
+                                  child: const Text(
+                                    'Paused',
+                                    style: TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.w800),
+                                  ),
+                                ),
+                              Positioned(
+                                left: 12,
+                                right: 12,
+                                bottom: 100,
+                                child: _LiveFeedbackCard(
+                                  text: feedbackLine,
+                                  accent: _severityColor(context),
+                                ),
+                              ),
+                            ],
+                          )
+                        : const Center(child: CircularProgressIndicator(color: Colors.white)),
+              ),
+            ),
+          ),
+          Container(
+            width: double.infinity,
+            color: Colors.black,
+            padding: EdgeInsets.fromLTRB(16, 10, 16, MediaQuery.paddingOf(context).bottom + 12),
+            child: Row(
+              children: [
+                Expanded(
+                  child: FilledButton.tonal(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: PractiqoColors.primaryLight.withValues(alpha: 0.35),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 16),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    ),
+                    onPressed: () => setState(() => _paused = !_paused),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(_paused ? Icons.play_arrow_rounded : Icons.pause_rounded),
+                        const SizedBox(width: 8),
+                        Text(_paused ? 'Resume' : 'Pause'),
+                      ],
+                    ),
                   ),
-                if (_sessionState != null) Text('Session: $_sessionState', style: Theme.of(context).textTheme.labelSmall),
-                if (_overallScore != null) Text('Score: $_overallScore ($_competency)'),
-                if (_anglesText.isNotEmpty)
-                  Text(_anglesText, style: Theme.of(context).textTheme.labelSmall?.copyWith(fontFamily: 'monospace')),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: Colors.white,
+                      foregroundColor: PractiqoColors.red,
+                      padding: const EdgeInsets.symmetric(vertical: 16),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    ),
+                    onPressed: _sessionId == null ? null : _endSession,
+                    child: const Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(Icons.stop_rounded),
+                        SizedBox(width: 8),
+                        Text('End session'),
+                      ],
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
-          Expanded(
-            child: _noCameraAvailable
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Text(
-                        _noCameraHelpText(),
-                        textAlign: TextAlign.center,
-                        style: Theme.of(context).textTheme.bodyMedium,
-                      ),
-                    ),
-                  )
-                : cam != null && cam.value.isInitialized
-                    ? Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          CameraPreview(cam),
-                          CustomPaint(painter: PoseOverlayPainter(_normLandmarks)),
-                        ],
-                      )
-                    : const Center(child: CircularProgressIndicator()),
-          ),
         ],
+      ),
+    );
+  }
+
+  List<Widget> _feedbackBadges(BuildContext context) {
+    final sev = _liveSeverity;
+    return [
+      Positioned(
+        left: 16,
+        top: 120,
+        child: _hintBadge(
+          'Correct hand position',
+          Icons.check_rounded,
+          PractiqoColors.green.withValues(alpha: 0.95),
+          sev == 'info',
+        ),
+      ),
+      Positioned(
+        right: 16,
+        top: 200,
+        child: _hintBadge(
+          'Hold steady',
+          Icons.check_rounded,
+          PractiqoColors.orange.withValues(alpha: 0.95),
+          sev == 'warning',
+        ),
+      ),
+      Positioned(
+        left: 20,
+        top: 260,
+        child: _hintBadge(
+          'Adjust angle',
+          Icons.warning_amber_rounded,
+          const Color(0xFFC62828),
+          sev == 'safety',
+        ),
+      ),
+    ];
+  }
+
+  static Widget _hintBadge(String text, IconData icon, Color color, bool emphasize) {
+    return Opacity(
+      opacity: emphasize ? 1 : 0.35,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.2),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: color.withValues(alpha: emphasize ? 0.9 : 0.3), width: emphasize ? 1.5 : 1),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 16, color: color),
+            const SizedBox(width: 6),
+            Text(
+              text,
+              style: TextStyle(color: color, fontWeight: FontWeight.w700, fontSize: 12),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  static Widget _pill({
+    required String label,
+    required IconData icon,
+    required Color iconColor,
+    required Color fg,
+    required Color bg,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(20)),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: iconColor),
+          const SizedBox(width: 6),
+          Text(label, style: TextStyle(color: fg, fontWeight: FontWeight.w700, fontSize: 12)),
+        ],
+      ),
+    );
+  }
+}
+
+class _LiveFeedbackCard extends StatelessWidget {
+  const _LiveFeedbackCard({required this.text, required this.accent});
+
+  final String text;
+  final Color accent;
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.55),
+          border: Border.all(color: Colors.white24),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(Icons.equalizer_rounded, color: accent, size: 26),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Live feedback',
+                    style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 15),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    text,
+                    style: TextStyle(color: Colors.white.withValues(alpha: 0.92), height: 1.35),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -137,95 +137,102 @@ export function ProcedureEditor() {
   }
 
   if (err && !proc) {
-    return <p className="text-red-600">{err}</p>;
+    return <p className="pq-surface p-4 text-sm text-red-600">{err}</p>;
   }
   if (!proc) {
-    return <p className="text-zinc-500">Loading…</p>;
+    return <p className="pq-surface p-4 text-sm text-zinc-500">Loading…</p>;
   }
 
   return (
-    <div className="space-y-8">
-      <div>
-        <h2 className="text-sm font-semibold uppercase tracking-wide text-zinc-500">Metadata</h2>
-        <label className="mt-2 block text-sm">
-          Name
-          <input
-            className="mt-1 w-full rounded border border-zinc-300 bg-white px-2 py-1 dark:border-zinc-600 dark:bg-zinc-900"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
-        </label>
-        <label className="mt-2 block text-sm">
-          Status
-          <select
-            className="mt-1 w-full rounded border border-zinc-300 bg-white px-2 py-1 dark:border-zinc-600 dark:bg-zinc-900"
-            value={status}
-            onChange={(e) => setStatus(e.target.value)}
-          >
-            <option value="draft">draft</option>
-            <option value="active">active</option>
-            <option value="archived">archived</option>
-          </select>
-        </label>
-        <label className="mt-2 block text-sm">
-          Version
-          <input
-            type="number"
-            min={1}
-            className="mt-1 w-full rounded border border-zinc-300 bg-white px-2 py-1 dark:border-zinc-600 dark:bg-zinc-900"
-            value={version}
-            onChange={(e) => setVersion(Number(e.target.value))}
-          />
-        </label>
+    <div className="space-y-6">
+      <section className="pq-surface p-5">
+        <h2 className="text-sm font-bold uppercase tracking-[0.12em] text-zinc-500 dark:text-zinc-400">Metadata</h2>
+        <div className="mt-4 grid gap-4 md:grid-cols-3">
+          <label className="text-sm font-medium text-zinc-700 dark:text-zinc-200 md:col-span-2">
+            Name
+            <input
+              className="mt-1 w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 dark:border-zinc-700 dark:bg-zinc-950"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+          </label>
+          <label className="text-sm font-medium text-zinc-700 dark:text-zinc-200">
+            Version
+            <input
+              type="number"
+              min={1}
+              className="mt-1 w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 dark:border-zinc-700 dark:bg-zinc-950"
+              value={version}
+              onChange={(e) => setVersion(Number(e.target.value))}
+            />
+          </label>
+          <label className="text-sm font-medium text-zinc-700 dark:text-zinc-200 md:col-span-3">
+            Status
+            <select
+              className="mt-1 w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 dark:border-zinc-700 dark:bg-zinc-950"
+              value={status}
+              onChange={(e) => setStatus(e.target.value)}
+            >
+              <option value="draft">draft</option>
+              <option value="active">active</option>
+              <option value="archived">archived</option>
+            </select>
+          </label>
+        </div>
         <button
           type="button"
-          className="mt-3 rounded bg-teal-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-teal-700"
+          className="mt-4 rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500"
           onClick={() => void saveMeta()}
         >
           Save metadata
         </button>
-      </div>
+      </section>
 
-      <div>
-        <h2 className="text-sm font-semibold uppercase tracking-wide text-zinc-500">Rules by step</h2>
-        <p className="mb-2 text-xs text-zinc-500">
-          JSON array: <code className="rounded bg-zinc-100 px-1 dark:bg-zinc-800">[ {"{"} &quot;step_order&quot;: 1, &quot;rules&quot;: [...] {"}"} ]</code>.
-          Use <code className="rounded bg-zinc-100 px-1 dark:bg-zinc-800">rule_config_json</code> for angles, timing, etc.
+      <section className="pq-surface p-5">
+        <h2 className="text-sm font-bold uppercase tracking-[0.12em] text-zinc-500 dark:text-zinc-400">Rules by step</h2>
+        <p className="mt-2 mb-3 text-xs text-zinc-500 dark:text-zinc-300">
+          JSON array format:
+          {" "}
+          <code className="rounded bg-zinc-100 px-1 py-0.5 dark:bg-zinc-800">
+            [ {"{"} &quot;step_order&quot;: 1, &quot;rules&quot;: [...] {"}"} ]
+          </code>
         </p>
         <textarea
-          className="h-80 w-full rounded border border-zinc-300 bg-zinc-50 p-2 font-mono text-xs dark:border-zinc-600 dark:bg-zinc-950"
+          className="h-96 w-full rounded-xl border border-zinc-300 bg-zinc-50 p-3 font-mono text-xs dark:border-zinc-700 dark:bg-zinc-950"
           value={rulesJson}
           onChange={(e) => setRulesJson(e.target.value)}
         />
         <button
           type="button"
-          className="mt-3 rounded bg-zinc-800 px-3 py-1.5 text-sm font-medium text-white hover:bg-zinc-700 dark:bg-zinc-200 dark:text-zinc-900 dark:hover:bg-white"
+          className="mt-4 rounded-xl bg-zinc-800 px-4 py-2 text-sm font-semibold text-white hover:bg-zinc-700 dark:bg-zinc-200 dark:text-zinc-900"
           onClick={() => void saveRules()}
         >
           Replace rules
         </button>
-      </div>
+      </section>
 
-      <div>
-        <h2 className="text-sm font-semibold uppercase tracking-wide text-zinc-500">Read-only: steps &amp; prompts</h2>
-        <ul className="mt-2 space-y-3 text-sm">
+      <section className="pq-surface p-5">
+        <h2 className="text-sm font-bold uppercase tracking-[0.12em] text-zinc-500 dark:text-zinc-400">
+          Read-only steps and prompts
+        </h2>
+        <ul className="mt-3 space-y-2 text-sm">
           {proc.steps.map((s) => (
-            <li key={s.id} className="rounded border border-zinc-200 p-2 dark:border-zinc-700">
-              <p className="font-medium">
+            <li key={s.id} className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-3 dark:border-zinc-800 dark:bg-zinc-900/60">
+              <p className="font-semibold text-zinc-900 dark:text-zinc-100">
                 {s.step_order}. {s.step_name}
               </p>
-              <p className="text-zinc-600 dark:text-zinc-400">{s.instruction_text}</p>
+              <p className="text-zinc-600 dark:text-zinc-300">{s.instruction_text}</p>
               {s.voice_prompt ? <p className="text-xs text-zinc-500">Voice: {s.voice_prompt}</p> : null}
             </li>
           ))}
         </ul>
-      </div>
+      </section>
 
-      {msg ? <p className="text-sm text-teal-700 dark:text-teal-400">{msg}</p> : null}
-      {err ? <p className="text-sm text-red-600">{err}</p> : null}
+      {msg ? <p className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300">{msg}</p> : null}
+      {err ? <p className="rounded-xl bg-red-50 p-3 text-sm text-red-700 dark:bg-red-900/30 dark:text-red-300">{err}</p> : null}
 
       <p>
-        <Link href="/admin/procedures" className="text-sm text-teal-600 hover:underline dark:text-teal-400">
+        <Link href="/admin/procedures" className="text-sm font-semibold text-blue-700 hover:underline dark:text-blue-300">
           ← All procedures
         </Link>
       </p>
